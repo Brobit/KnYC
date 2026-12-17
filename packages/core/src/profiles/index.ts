@@ -3,6 +3,7 @@
 
 import { express } from "./express.ts";
 import { fastify } from "./fastify.ts";
+import { django } from "./django.ts";
 import { fastapi } from "./fastapi.ts";
 import { nestjs } from "./nestjs.ts";
 import { nextjs } from "./nextjs.ts";
@@ -21,7 +22,7 @@ export type { FileTrack, Profile, TrackRule } from "./types.ts";
 export { generic } from "./generic.ts";
 export { globToRegExp, matchesGlob } from "./glob.ts";
 
-export const PROFILES: Profile[] = [express, nestjs, fastify, fastapi, nextjs, react, vue, angular, prisma, typeorm, drizzle];
+export const PROFILES: Profile[] = [express, nestjs, fastify, fastapi, django, nextjs, react, vue, angular, prisma, typeorm, drizzle];
 
 /** Profiles by the scan's framework id. */
 export const profiles: Record<string, Profile> = Object.fromEntries(PROFILES.map((p) => [p.id, p]));
@@ -53,9 +54,9 @@ export function profileForTrack(frameworks: string[], track: string): Profile {
   if (track === "frontend" || track === "backend" || track === "database") {
     const own = known.find((p) => p.kind === track);
     if (own) return own;
-    // One framework for both tracks (Next.js, #93): its other side.
-    const both = known.find((p) => (track === "frontend" || track === "backend") && p.tracks?.[track]);
-    if (both) return { ...both, ...both.tracks![track as "frontend" | "backend"] };
+    // One framework for two tracks (Next.js, #93; Django, #130): its other side.
+    const both = known.find((p) => p.tracks?.[track]);
+    if (both) return { ...both, ...both.tracks![track] };
   }
   return profileFor(frameworks);
 }

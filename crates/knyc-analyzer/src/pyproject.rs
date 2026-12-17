@@ -245,12 +245,26 @@ pub fn python_commands(walked: &Walk, package: &Package) -> Commands {
         format!("python -m venv .venv && pip install {}", args.join(" "))
     };
     let run = python_run(walked, root);
+    // Django (#130): models can't be imported before `django.setup()`, which needs the settings;
+    // until a step has written them, the modules are only compiled.
+    let build = match django_settings(walked, root) {
+        Some(settings) => BUILD
+            .replacen(
+                "sys.path.insert(0,'.');",
+                &format!(
+                    "sys.path.insert(0,'.');import os;os.environ.setdefault('DJANGO_SETTINGS_MODULE','{settings}');dj=pathlib.Path(*'{settings}'.split('.')).with_suffix('.py').exists();dj and __import__('django').setup();"
+                ),
+                1,
+            )
+            .replacen("for p in files if p.parts", "for p in files if dj and p.parts", 1),
+        None => BUILD.to_string(),
+    };
     let pytest = package.dev_dependencies.contains_key("pytest")
         || package.dependencies.contains_key("pytest");
     Commands {
         root: root.clone(),
         install: Some(install),
-        build: Some(BUILD.to_string()),
+        build: Some(build),
         test: pytest.then(|| "python -m pytest".to_string()),
         run,
     }
@@ -260,6 +274,19 @@ pub fn python_commands(walked: &Walk, package: &Package) -> Commands {
 /// give them. A launcher in Python, so the line is the same in cmd and sh.
 const HOST: &str = "os.environ.get('KNYC_HOST','127.0.0.1')";
 const PORT: &str = "int(os.environ.get('PORT','8000'))";
+
+/// The settings module `manage.py` points Django at (`library.settings`), if it's a Django project.
+fn django_settings(walked: &Walk, root: &str) -> Option<String> {
+    let text = read(walked, &join(root, "manage.py"))?;
+    let rest = &text[text.find("DJANGO_SETTINGS_MODULE")? + "DJANGO_SETTINGS_MODULE".len()..];
+    let quoted =
+        rest.trim_start_matches(|c: char| c == '"' || c == '\'' || c == ',' || c.is_whitespace());
+    let module: String = quoted
+        .chars()
+        .take_while(|c| c.is_alphanumeric() || *c == '_' || *c == '.')
+        .collect();
+    (!module.is_empty()).then_some(module)
+}
 
 /// How the package's server starts (#127): FastAPI with uvicorn, Flask's own server, Django's
 /// `manage.py runserver`. None when there's no app object to point at.
@@ -283,7 +310,8 @@ fn python_run(walked: &Walk, root: &str) -> Option<String> {
         .collect();
     if sources.contains(&"manage.py") {
         return Some(format!(
-            "python -c \"import os,runpy,sys;sys.argv=['manage.py','runserver','--noreload',{HOST}+':'+str({PORT})];runpy.run_path('manage.py',run_name='__main__')\""
+            // The database is migrated first (#130): a fresh SQLite file has no tables.
+            "python -c \"import os,runpy,sys;sys.argv=['manage.py','migrate','--noinput','-v','0'];runpy.run_path('manage.py',run_name='__main__');sys.argv=['manage.py','runserver','--noreload',{HOST}+':'+str({PORT})];runpy.run_path('manage.py',run_name='__main__')\""
         ));
     }
     // `app = FastAPI(` / `app = Flask(__name__)` at the top of a module.

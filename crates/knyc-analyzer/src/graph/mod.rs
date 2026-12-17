@@ -148,6 +148,7 @@ pub fn from_walk(walked: &Walk) -> anyhow::Result<Graph> {
             Lang::TypeScript | Lang::Tsx | Lang::JavaScript => {
                 schema::ts_tables(&source, &file.path)
             }
+            Lang::Python => schema::django_tables(&source, &file.path),
             _ => tables,
         };
         let imports = if lang == Lang::Python {
@@ -531,6 +532,9 @@ fn database_edges(
         None => path.rsplit_once('/').map_or("", |(dir, _)| dir).to_string(),
     };
     let mut first_migration: HashMap<&str, &str> = HashMap::new();
+    // Django (#130): the test database is built by running every migration, so code that uses a
+    // model needs the model's last migration (which needs the ones before it).
+    let mut last_migration: HashMap<&str, &str> = HashMap::new();
     for (i, migration) in migrations.iter().enumerate() {
         for table in migration.tables.keys() {
             if let Some((file, model)) = models.get(table.as_str()) {
@@ -541,6 +545,7 @@ fn database_edges(
                     format!("{file}#{model}"),
                 );
                 first_migration.entry(table).or_insert(&migration.path);
+                last_migration.insert(table, &migration.path);
             }
         }
         if let Some(previous) = i.checked_sub(1).map(|p| migrations[p])
@@ -588,10 +593,15 @@ fn database_edges(
         }
     }
     for (from, to) in code_edges.iter().filter(|(from, _)| !in_schema(from)) {
-        let Some(migration) = tables_of.get(to).and_then(|t| first_migration.get(t)) else {
+        let from_file = from.split('#').next().unwrap_or(from);
+        let migrations = if from_file.ends_with(".py") {
+            &last_migration
+        } else {
+            &first_migration
+        };
+        let Some(migration) = tables_of.get(to).and_then(|t| migrations.get(t)) else {
             continue;
         };
-        let from_file = from.split('#').next().unwrap_or(from);
         link(from_file, from.clone(), migration, migration.to_string());
     }
     (file_edges, symbol_edges)

@@ -64,10 +64,11 @@ export interface Profile {
   /** Files, relative to the package, without which the app's own page is empty (Next.js: app/page.tsx). */
   entryFiles?: string[];
   /**
-   * A framework with both a frontend and a backend in one package (Next.js, #93): how its other
-   * track differs. `profileForTrack` merges it over the profile.
+   * A framework with two tracks in one package (Next.js's frontend and backend, #93; Django's
+   * backend and database, #130): how its other track differs. `profileForTrack` merges it over
+   * the profile.
    */
-  tracks?: Partial<Record<"frontend" | "backend", Partial<Omit<Profile, "id" | "tracks">>>>;
+  tracks?: Partial<Record<"frontend" | "backend" | "database", Partial<Omit<Profile, "id" | "tracks">>>>;
   /** Architecture notes lessons can use ("a router is mounted on a path prefix…"). */
   lessonHints: string[];
 }

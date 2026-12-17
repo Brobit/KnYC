@@ -1,0 +1,20 @@
+[project]
+name = "django-library"
+version = "0.1.0"
+description = "A small library API: authors, books and loans (KnYC golden repo)"
+requires-python = ">=3.12"
+dependencies = ["django==6.1.4"]
+
+[project.optional-dependencies]
+dev = ["pytest==9.2.0", "pytest-django==4.14.0"]
+
+[build-system]
+requires = ["setuptools>=75"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["library", "catalog", "catalog.migrations"]
+
+[tool.pytest.ini_options]
+DJANGO_SETTINGS_MODULE = "library.settings"
+testpaths = ["tests"]

@@ -120,6 +120,29 @@ describe("track rules", () => {
     });
   });
 
+  it("put a Django project's models and migrations on the database track, with its own database side (#130)", () => {
+    const django = profileFor(["django 6.1.4"]);
+    expect(django).toMatchObject({ id: "django", kind: "backend", run: { portEnv: "PORT", port: 8000 } });
+    const paths = ["catalog/models.py", "shop/models/order.py", "catalog/migrations/0001_initial.py", "catalog/views.py", "catalog/admin.py", "library/settings.py", "manage.py", "pyproject.toml"];
+    expect(Object.fromEntries(paths.map((path) => [path, trackOf(django, path)]))).toEqual({
+      "catalog/models.py": "database",
+      "shop/models/order.py": "database",
+      "catalog/migrations/0001_initial.py": "database",
+      "catalog/views.py": "backend",
+      "catalog/admin.py": "backend",
+      "library/settings.py": "backend",
+      "manage.py": "backend",
+      "pyproject.toml": "setup",
+    });
+    expect(profileForTrack(["django"], "backend")).toMatchObject({ id: "django", kind: "backend" });
+    const database = profileForTrack(["django"], "database");
+    expect(database).toMatchObject({ id: "django", kind: "database", defaultTrack: "database" });
+    expect(database.check.hints.join(" ")).toContain("pytest.mark.django_db");
+    expect(database.lessonHints.join(" ")).toContain("makemigrations");
+    // A separate ORM still wins the database track.
+    expect(profileForTrack(["express", "prisma"], "database").id).toBe("prisma");
+  });
+
   it("put a FastAPI project's files in their tracks, run on uvicorn's port (#129)", () => {
     const fastapi = profileFor(["fastapi 0.164.0"]);
     expect(fastapi).toMatchObject({ id: "fastapi", label: "FastAPI", kind: "backend", run: { portEnv: "PORT", readyPaths: ["/health", "/docs", "/"], port: 8000 } });

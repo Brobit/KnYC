@@ -124,6 +124,23 @@ const PY_FLASK_ROUTE = /^\s*@(\w+)\.route\(\s*["']([^"']*)["'](?:[^)]*?methods\s
 const PY_ROUTER = /^(\w+)\s*=\s*(?:APIRouter|Blueprint)\(([^)]*)\)/gm;
 const PY_ENV = /\bos\.(?:environ\s*\[\s*["']([A-Z][A-Z0-9_]*)["']\s*\]|environ\.get\(\s*["']([A-Z][A-Z0-9_]*)["']|getenv\(\s*["']([A-Z][A-Z0-9_]*)["'])/g;
 
+/** Django's urls (#130): `path("books/<int:id>/", view)`, not the ones that include other urls. */
+const DJANGO_PATH = /^\s*(?:re_)?path\(\s*r?["']([^"']*)["']\s*,\s*(?!\s|include\(|admin\.site\.urls)/gm;
+const DJANGO_MODEL = /^class\s+(\w+)\s*\(\s*(?:\w+\.)*Model\s*[,)][^\n]*\n((?:[ \t]+[^\n]*\n|[ \t]*\n)*)/gm;
+const DJANGO_FIELD = /^ {4}(\w+)\s*=\s*models\.(\w+)\(/gm;
+
+/** The tables a Django models module defines, named and shaped as Django makes them. */
+function djangoTables(path: string, code: string): { name: string; columns: string[] }[] {
+  const parts = path.split("/");
+  const at = parts.findIndex((p) => p === "models" || p === "models.py");
+  const app = at > 0 ? parts[at - 1]!.toLowerCase() : undefined;
+  if (!app) return [];
+  return [...code.matchAll(DJANGO_MODEL)].map((m) => ({
+    name: `${app}_${m[1]!.toLowerCase()}`,
+    columns: ["id", ...[...m[2]!.matchAll(DJANGO_FIELD)].filter((f) => f[2] !== "ManyToManyField").map((f) => (/^(ForeignKey|OneToOneField)$/.test(f[2]!) ? `${f[1]}_id` : f[1]!))],
+  }));
+}
+
 /** The routes a Python module declares, with its routers' prefixes (`APIRouter(prefix="/notes")`). */
 function pythonRoutes(code: string): { method: string; path: string }[] {
   const prefixes = new Map<string, string>();
@@ -157,6 +174,8 @@ export function extractContracts(sources: Map<string, string>, split: TrackSplit
     if (!track) continue;
     if (path.endsWith(".py")) {
       if (track === "backend") for (const route of pythonRoutes(code)) add(track, { kind: "http", ...route });
+      if (track === "backend" && /(^|\/)urls\.py$/.test(path)) for (const m of code.matchAll(DJANGO_PATH)) add(track, { kind: "http", method: "ANY", path: `/${m[1]!}` });
+      if (track === "database") for (const table of djangoTables(path, code)) add(track, { kind: "db-table", ...table });
       for (const m of code.matchAll(PY_ENV)) add(track, { kind: "env", name: (m[1] ?? m[2] ?? m[3])! });
       continue;
     }
