@@ -120,6 +120,26 @@ describe("track rules", () => {
     });
   });
 
+  it("put a FastAPI project's files in their tracks, run on uvicorn's port (#129)", () => {
+    const fastapi = profileFor(["fastapi 0.164.0"]);
+    expect(fastapi).toMatchObject({ id: "fastapi", label: "FastAPI", kind: "backend", run: { portEnv: "PORT", readyPaths: ["/health", "/docs", "/"], port: 8000 } });
+    expect(fastapi.lessonHints.join(" ")).toContain("Depends");
+    expect(fastapi.check.hints.join(" ")).toContain("TestClient");
+    const paths = ["app/main.py", "app/routes/notes.py", "app/models.py", "app/deps.py", "pyproject.toml", "requirements-dev.txt", "alembic/versions/001_init.py", "Dockerfile", ".python-version"];
+    expect(Object.fromEntries(paths.map((path) => [path, trackOf(fastapi, path)]))).toEqual({
+      "app/main.py": "backend",
+      "app/routes/notes.py": "backend",
+      "app/models.py": "backend",
+      "app/deps.py": "backend",
+      "pyproject.toml": "setup",
+      "requirements-dev.txt": "setup",
+      "alembic/versions/001_init.py": "database",
+      Dockerfile: "deployment",
+      ".python-version": "setup",
+    });
+    expect(profileForTrack(["fastapi"], "backend").id).toBe("fastapi");
+  });
+
   it("put a NestJS project's files in their tracks (#96)", () => {
     const nest = profileFor(["nestjs 12.2.0"]);
     expect(nest).toMatchObject({ id: "nestjs", label: "NestJS", kind: "backend", run: { scripts: ["start", "start:prod"], portEnv: "PORT", readyPaths: ["/health", "/"] } });

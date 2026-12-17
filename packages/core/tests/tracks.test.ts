@@ -143,3 +143,30 @@ describe("the track split (#86)", () => {
     expect([...r0.values()]).toEqual([null, null]);
   });
 });
+
+describe("Python contracts (#129)", () => {
+  it("reads FastAPI and Flask routes with their router's prefix, and os.environ", () => {
+    const sources = new Map([
+      [
+        "app/routes/notes.py",
+        'router = APIRouter(prefix="/notes", tags=["notes"])\n\n@router.get("")\ndef list_notes(): ...\n\n@router.post("", status_code=201)\ndef create(): ...\n\n@router.get("/{note_id}")\ndef get(note_id: int): ...\n',
+      ],
+      ["app/routes/health.py", 'router = APIRouter()\n\n@router.get("/health")\ndef health(): ...\n'],
+      ["app/config.py", 'TITLE = os.environ.get("NOTES_TITLE", "Notes")\nMAX = os.getenv("NOTES_MAX")\nKEY = os.environ["API_KEY"]\n'],
+      ["shop/views.py", 'bp = Blueprint("orders", __name__, url_prefix="/orders")\n\n@bp.route("/", methods=["GET", "POST"])\ndef orders(): ...\n\n@bp.route("/<int:id>")\ndef order(id): ...\n'],
+    ]);
+    const split = { files: Object.fromEntries([...sources.keys()].map((p) => [p, "backend" as const])), leftovers: [], contracts: [] };
+    expect(extractContracts(sources, split).map((c) => c.contract)).toEqual([
+      { kind: "http", method: "GET", path: "/notes" },
+      { kind: "http", method: "POST", path: "/notes" },
+      { kind: "http", method: "GET", path: "/notes/{note_id}" },
+      { kind: "http", method: "GET", path: "/health" },
+      { kind: "env", name: "NOTES_TITLE" },
+      { kind: "env", name: "NOTES_MAX" },
+      { kind: "env", name: "API_KEY" },
+      { kind: "http", method: "GET", path: "/orders/" },
+      { kind: "http", method: "POST", path: "/orders/" },
+      { kind: "http", method: "GET", path: "/orders/<int:id>" },
+    ]);
+  });
+});
