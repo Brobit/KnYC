@@ -18,10 +18,11 @@ Every change to the analysis pipeline is re-run on them and measured (issue #15)
 | [`vue-notes`](vue-notes/) | small, ~250 lines, Vue 3 (Vite), Pinia, vue-router | 4 (Vitest) | Single-file components in the code graph, UI checks with Vue mount modules (#94) |
 | [`angular-notes`](angular-notes/) | small, ~250 lines, Angular 22 (standalone, signals, router) | 3 (Vitest) | Components with their template in the decorator, a service injected, UI checks mounted as main.ts (#95) |
 | [`fastapi-notes`](fastapi-notes/) | small, ~250 lines, Python 3.12, FastAPI + Pydantic | 9 (pytest, TestClient) | Python in the code graph: relative and package imports, decorators, classes split by method (#126); the FastAPI profile's golden repo: venv install and step builds (#127), pytest mapping with a conftest that imports the app (#128), routes with router prefixes, uvicorn on PORT (#129) |
+| [`django-library`](django-library/) | small, ~400 lines, Python 3.12, Django 6.1 on SQLite | 10 (pytest-django) | the Django profile's golden repo (#130): models and three migrations on the database track (each migration needs its models and the one before; code that uses a model waits for its last migration), a JSON API with views and urls, admin, `manage.py migrate` before `runserver` |
 | [`express-no-tests`](express-no-tests/) | small, ~250 lines | none | Generated checks only (HTTP requests, commands) |
 
 They are plain npm projects (not part of the pnpm workspace), like most projects users will import;
-`fastapi-notes` is a plain Python project (`pip install -e ".[dev]"`, then `pytest`).
+`fastapi-notes` and `django-library` are plain Python projects (`pip install -e ".[dev]"`, then `pytest`). `django-library`'s migrations were written by `makemigrations`, one model change at a time.
 CI builds and tests them on every pull request.
 
 ```bash

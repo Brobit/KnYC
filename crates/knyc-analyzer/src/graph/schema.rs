@@ -156,6 +156,49 @@ pub fn ts_tables(source: &str, path: &str) -> BTreeMap<String, String> {
     tables
 }
 
+static DJANGO_MODEL: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?m)^class\s+(\w+)\s*\(\s*(?:\w+\.)*Model\s*[,)]").unwrap());
+static DJANGO_OPERATION: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r#"\b(?:(?:CreateModel|DeleteModel|RenameModel|AlterModel\w*|Alter\w*Together)\(\s*(?:old_)?name|model_name)\s*=\s*['"](\w+)['"]"#,
+    )
+    .unwrap()
+});
+static DJANGO_TO: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#"\bto\s*=\s*['"](\w+)\.(\w+)['"]"#).unwrap());
+
+/// The tables a Django file defines or migrates (#130), named as Django names them
+/// (`<app>_<model>`): `class Book(models.Model)` in `catalog/models.py` is "catalog_book" → Book;
+/// a migration in `catalog/migrations/` touches the models its operations name, and the ones its
+/// foreign keys point to (`to='catalog.author'`).
+pub fn django_tables(source: &str, path: &str) -> BTreeMap<String, String> {
+    let mut tables = BTreeMap::new();
+    let parts: Vec<&str> = path.split('/').collect();
+    let app_before = |folder: &str| {
+        let i = parts
+            .iter()
+            .position(|p| *p == folder || *p == format!("{folder}.py"))?;
+        i.checked_sub(1).map(|a| parts[a].to_lowercase())
+    };
+    if let Some(app) = app_before("migrations") {
+        if !source.contains("class Migration") {
+            return tables;
+        }
+        for c in DJANGO_OPERATION.captures_iter(source) {
+            tables.insert(format!("{app}_{}", c[1].to_lowercase()), String::new());
+        }
+        for c in DJANGO_TO.captures_iter(source) {
+            let table = format!("{}_{}", c[1].to_lowercase(), c[2].to_lowercase());
+            tables.insert(table, String::new());
+        }
+    } else if let Some(app) = app_before("models") {
+        for c in DJANGO_MODEL.captures_iter(source) {
+            tables.insert(format!("{app}_{}", c[1].to_lowercase()), c[1].to_string());
+        }
+    }
+    tables
+}
+
 /// TypeORM's default table name: "BookLoan" → "book_loan".
 fn snake_case(name: &str) -> String {
     let mut out = String::new();
@@ -171,6 +214,28 @@ fn snake_case(name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn django_models_and_migrations() {
+        let models = "from django.db import models\n\nclass Author(models.Model):\n    name = models.CharField(max_length=200)\n\nclass Book(models.Model):\n    author = models.ForeignKey(Author, on_delete=models.PROTECT)\n\nclass Meta:\n    pass\n";
+        let t = django_tables(models, "catalog/models.py");
+        assert_eq!(
+            t.into_iter().collect::<Vec<_>>(),
+            vec![
+                ("catalog_author".into(), "Author".into()),
+                ("catalog_book".into(), "Book".into())
+            ]
+        );
+        let migration = "class Migration(migrations.Migration):\n    operations = [\n        migrations.CreateModel(\n            name='Loan',\n            fields=[('book', models.ForeignKey(on_delete=django.db.models.deletion.CASCADE, to='catalog.book'))],\n        ),\n        migrations.AddField(model_name='author', name='born', field=models.IntegerField()),\n    ]\n";
+        let t = django_tables(migration, "apps/catalog/migrations/0002_loans.py");
+        assert_eq!(
+            t.keys().collect::<Vec<_>>(),
+            vec!["catalog_author", "catalog_book", "catalog_loan"]
+        );
+        assert!(t.values().all(String::is_empty));
+        assert!(django_tables("", "catalog/migrations/__init__.py").is_empty());
+        assert!(django_tables(models, "catalog/views.py").is_empty());
+    }
 
     const SCHEMA: &str = r#"generator client {
   provider = "prisma-client"

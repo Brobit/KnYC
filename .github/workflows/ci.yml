@@ -55,7 +55,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        project: [fastapi-notes]
+        project: [fastapi-notes, django-library]
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -66,8 +66,11 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install -e ".[dev]"
-      - run: python -m compileall -q app
+      - run: python -m compileall -q .
       - run: pytest
+      - name: Migrations match the models
+        if: matrix.project == 'django-library'
+        run: python manage.py makemigrations --check --dry-run
 
   rust:
     name: Rust (${{ matrix.os }})

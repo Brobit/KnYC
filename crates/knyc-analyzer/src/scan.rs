@@ -774,6 +774,40 @@ mod tests {
     }
 
     #[test]
+    fn django_builds_after_setup_and_migrates_before_running() {
+        let dir = tempfile::tempdir().unwrap();
+        write(
+            dir.path(),
+            "pyproject.toml",
+            "[project]\nname = \"lib\"\ndependencies = [\"django>=6.1,<6.2\"]\n",
+        );
+        write(
+            dir.path(),
+            "manage.py",
+            "import os\nos.environ.setdefault(\"DJANGO_SETTINGS_MODULE\", \"library.settings\")\n",
+        );
+        write(dir.path(), "library/settings.py", "DEBUG = True\n");
+        let s = scan_dir(dir.path());
+        assert_eq!(
+            s.frameworks,
+            vec![Framework {
+                profile_id: "django",
+                version: Some("6.1".into()),
+                root: ".".into()
+            }]
+        );
+        let commands = &s.commands[0];
+        let build = commands.build.as_deref().unwrap();
+        assert!(
+            build.contains("os.environ.setdefault('DJANGO_SETTINGS_MODULE','library.settings')")
+        );
+        assert!(build.contains("dj and __import__('django').setup()"));
+        assert!(build.contains("for p in files if dj and p.parts"));
+        let run = commands.run.as_deref().unwrap();
+        assert!(run.find("'migrate'").unwrap() < run.find("'runserver'").unwrap());
+    }
+
+    #[test]
     fn python_packages_install_into_a_venv() {
         let dir = tempfile::tempdir().unwrap();
         write(dir.path(), "api/requirements.txt", "Flask==3.1\n");

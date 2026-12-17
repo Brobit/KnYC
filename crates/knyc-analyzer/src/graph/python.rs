@@ -90,6 +90,24 @@ fn imports(node: Node, src: &[u8], out: &mut Vec<Import>) {
             ));
         }
         _ => {
+            // Django's `include("catalog.urls")` (#130): the root urls import the app's by name.
+            if node.kind() == "call"
+                && let Some(function) = node.child_by_field_name("function")
+                && matches!(text(function, src), "include" | "urls.include")
+                && let Some(first) = node
+                    .child_by_field_name("arguments")
+                    .and_then(|a| a.named_child(0))
+                    .filter(|a| a.kind() == "string")
+            {
+                let module = text(first, src).trim_matches(|c| c == '"' || c == '\'');
+                if !module.is_empty()
+                    && module
+                        .chars()
+                        .all(|c| c.is_alphanumeric() || c == '_' || c == '.')
+                {
+                    out.push(import(module.to_string(), Vec::new(), true));
+                }
+            }
             let mut cursor = node.walk();
             for child in node.named_children(&mut cursor) {
                 imports(child, src, out);
@@ -568,6 +586,21 @@ def create_app(limit: int = limit, *args, **kw):
         );
         assert!(!create.members.contains("get"), "{:?}", create.members);
         assert!(create.members.contains("mount"));
+    }
+
+    #[test]
+    fn django_include_imports_the_urls_module() {
+        let f = parse_python(
+            "from django.urls import include, path\n\nurlpatterns = [\n    path(\"\", include(\"catalog.urls\")),\n    path(\"api/\", include(f\"x.{y}\")),\n]\n",
+        )
+        .unwrap();
+        let included: Vec<_> = f
+            .imports
+            .iter()
+            .filter(|i| i.module)
+            .map(|i| i.specifier.as_str())
+            .collect();
+        assert_eq!(included, vec!["catalog.urls"]);
     }
 
     #[test]

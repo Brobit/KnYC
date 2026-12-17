@@ -170,3 +170,23 @@ describe("Python contracts (#129)", () => {
     ]);
   });
 });
+
+describe("Django contracts (#130)", () => {
+  it("reads the urls' routes and the models' tables as Django names them", () => {
+    const sources = new Map([
+      ["library/urls.py", 'urlpatterns = [\n    path("admin/", admin.site.urls),\n    path("", include("catalog.urls")),\n]\n'],
+      ["catalog/urls.py", 'urlpatterns = [\n    path("health", views.health),\n    path("books/<int:book_id>/", views.book_detail, name="book-detail"),\n]\n'],
+      [
+        "catalog/models.py",
+        'class Author(models.Model):\n    name = models.CharField(max_length=200)\n\n    class Meta:\n        ordering = ["name"]\n\n\nclass Book(models.Model):\n    title = models.CharField(max_length=200)\n    author = models.ForeignKey(Author, on_delete=models.PROTECT)\n\n    def __str__(self):\n        return self.title\n',
+      ],
+    ]);
+    const split = { files: { "library/urls.py": "backend" as const, "catalog/urls.py": "backend" as const, "catalog/models.py": "database" as const }, leftovers: [], contracts: [] };
+    expect(extractContracts(sources, split).map((c) => c.contract)).toEqual([
+      { kind: "http", method: "ANY", path: "/health" },
+      { kind: "http", method: "ANY", path: "/books/<int:book_id>/" },
+      { kind: "db-table", name: "catalog_author", columns: ["id", "name"] },
+      { kind: "db-table", name: "catalog_book", columns: ["id", "title", "author_id"] },
+    ]);
+  });
+});
