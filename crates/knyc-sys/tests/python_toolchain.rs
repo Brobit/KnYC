@@ -83,8 +83,13 @@ fn check(dir: &Path, container: Option<Container>) {
 
 #[test]
 fn installs_builds_and_tests_on_the_machine() {
-    if installed_version("python").is_none() {
-        eprintln!("skipped: Python isn't installed");
+    // fastapi-notes asks for Python >= 3.12 (its pinned FastAPI needs it).
+    let minor = installed_version("python").and_then(|v| {
+        let mut parts = v.split('.');
+        (parts.next()? == "3").then(|| parts.next()?.parse::<u32>().ok())?
+    });
+    if minor.is_none_or(|m| m < 12) {
+        eprintln!("skipped: needs Python 3.12 or later");
         return;
     }
     let dir = tempfile::tempdir().unwrap();
