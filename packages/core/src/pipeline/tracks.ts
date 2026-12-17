@@ -117,6 +117,26 @@ export async function classifyLeftovers(client: AiClient, split: TrackSplit, sum
 }
 
 const HTTP_ROUTE = /\b(?:app|router|server|fastify|api|routes?)\s*\.\s*(get|post|put|patch|delete|options|head|all)\s*\(\s*(['"`])(\/[^'"`]*)\2/gi;
+/** Python (#129): `@router.get("/x")` (FastAPI, Flask 2+), on a router whose prefix it declares. */
+const PY_ROUTE = /^\s*@(\w+)\.(get|post|put|patch|delete|options|head)\(\s*(?:path\s*=\s*)?["']([^"']*)["']/gm;
+/** Flask's `@bp.route("/x", methods=["POST", …])`. */
+const PY_FLASK_ROUTE = /^\s*@(\w+)\.route\(\s*["']([^"']*)["'](?:[^)]*?methods\s*=\s*[[(]([^\])]*)[\])])?/gm;
+const PY_ROUTER = /^(\w+)\s*=\s*(?:APIRouter|Blueprint)\(([^)]*)\)/gm;
+const PY_ENV = /\bos\.(?:environ\s*\[\s*["']([A-Z][A-Z0-9_]*)["']\s*\]|environ\.get\(\s*["']([A-Z][A-Z0-9_]*)["']|getenv\(\s*["']([A-Z][A-Z0-9_]*)["'])/g;
+
+/** The routes a Python module declares, with its routers' prefixes (`APIRouter(prefix="/notes")`). */
+function pythonRoutes(code: string): { method: string; path: string }[] {
+  const prefixes = new Map<string, string>();
+  for (const m of code.matchAll(PY_ROUTER)) prefixes.set(m[1]!, /\b(?:url_)?prefix\s*=\s*["']([^"']*)["']/.exec(m[2]!)?.[1] ?? "");
+  const full = (router: string, path: string) => `${(prefixes.get(router) ?? "").replace(/\/$/, "")}${path}` || "/";
+  const routes = [...code.matchAll(PY_ROUTE)].map((m) => ({ method: m[2]!.toUpperCase(), path: full(m[1]!, m[3]!) }));
+  for (const m of code.matchAll(PY_FLASK_ROUTE)) {
+    const methods = m[3] ? [...m[3].matchAll(/["'](\w+)["']/g)].map((x) => x[1]!.toUpperCase()) : ["GET"];
+    for (const method of methods) routes.push({ method, path: full(m[1]!, m[2]!) });
+  }
+  return routes;
+}
+
 const ENV_VAR = /\bprocess\.env(?:\.([A-Z][A-Z0-9_]*)|\[\s*['"]([A-Z][A-Z0-9_]*)['"]\s*\])|\bimport\.meta\.env\.([A-Z][A-Z0-9_]*)/g;
 const PRISMA_MODEL = /^\s*model\s+(\w+)\s*\{([\s\S]*?)^\s*\}/gm;
 const SQL_TABLE = /create\s+table\s+(?:if\s+not\s+exists\s+)?["`]?(\w+)["`]?\s*\(([\s\S]*?)\);/gi;
@@ -135,6 +155,11 @@ export function extractContracts(sources: Map<string, string>, split: TrackSplit
   for (const [path, code] of sources) {
     const track = split.files[path] ?? (path.endsWith(".prisma") || path.endsWith(".sql") ? "database" : undefined);
     if (!track) continue;
+    if (path.endsWith(".py")) {
+      if (track === "backend") for (const route of pythonRoutes(code)) add(track, { kind: "http", ...route });
+      for (const m of code.matchAll(PY_ENV)) add(track, { kind: "env", name: (m[1] ?? m[2] ?? m[3])! });
+      continue;
+    }
     if (track === "backend") for (const m of code.matchAll(HTTP_ROUTE)) add(track, { kind: "http", method: m[1]!.toUpperCase() === "ALL" ? "ANY" : m[1]!.toUpperCase(), path: m[3]! });
     for (const m of code.matchAll(ENV_VAR)) add(track, { kind: "env", name: (m[1] ?? m[2] ?? m[3])! });
     if (path.endsWith(".prisma")) {

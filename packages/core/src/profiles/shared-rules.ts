@@ -23,3 +23,15 @@ export const DEPLOYMENT_RULES: TrackRule[] = [
   { glob: ".github/**", track: "deployment" },
   { glob: "{.gitlab-ci.yml,Procfile,fly.toml,render.yaml,vercel.json,netlify.toml}", track: "deployment" },
 ];
+
+/** Python projects' setup files (#129): packaging, the interpreter version, test and lint config. */
+export const PYTHON_SETUP_RULES: TrackRule[] = [
+  { glob: "{pyproject.toml,setup.py,setup.cfg,requirements*.txt,requirements/**,poetry.lock,uv.lock,Pipfile,Pipfile.lock}", track: "setup" },
+  { glob: "{.python-version,pytest.ini,tox.ini,noxfile.py,ruff.toml,.ruff.toml,mypy.ini,.flake8,.gitignore,.editorconfig,.env.example}", track: "setup" },
+];
+
+/** Python's database files (#129): Alembic migrations (Django's `migrations/` is in DATABASE_RULES). */
+export const PYTHON_DATABASE_RULES: TrackRule[] = [
+  { glob: "alembic.ini", track: "database" },
+  { glob: "**/alembic/**", track: "database" },
+];

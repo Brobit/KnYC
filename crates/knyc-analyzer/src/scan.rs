@@ -311,6 +311,24 @@ fn frameworks(walked: &Walk, packages: &[Package]) -> Vec<Framework> {
         found.extend(here);
     }
 
+    // Python packages (#127), by their dependencies (#129: with the version they pin).
+    for package in packages.iter().filter(|p| p.language == "python") {
+        for (dep, profile_id) in [
+            ("fastapi", "fastapi"),
+            ("django", "django"),
+            ("flask", "flask"),
+        ] {
+            if let Some(spec) = dependency(package, dep) {
+                let version = clean_version(spec.split([',', ';']).next().unwrap_or(""));
+                found.push(Framework {
+                    profile_id,
+                    version: (!version.is_empty()).then(|| version.trim().to_string()),
+                    root: package.root.clone(),
+                });
+            }
+        }
+    }
+
     // Non-JS stacks, by marker files.
     let text = |path: &str| {
         walked
@@ -324,22 +342,7 @@ fn frameworks(walked: &Walk, packages: &[Package]) -> Vec<Framework> {
     for file in &walked.files {
         let name = file_name(&file.path);
         let root = parent(&file.path);
-        if name == "requirements.txt" || name == "pyproject.toml" {
-            let content = text(&file.path);
-            for (marker, profile_id) in [
-                ("fastapi", "fastapi"),
-                ("django", "django"),
-                ("flask", "flask"),
-            ] {
-                if content.contains(marker) && !found.iter().any(|f| f.profile_id == profile_id) {
-                    found.push(Framework {
-                        profile_id,
-                        version: None,
-                        root: root.clone(),
-                    });
-                }
-            }
-        } else if name == "go.mod" {
+        if name == "go.mod" {
             let profile_id = if text(&file.path).contains("github.com/gin-gonic/gin") {
                 "gin"
             } else {
@@ -792,6 +795,14 @@ mod tests {
             Some("python -m venv .venv && pip install -r requirements.txt -r requirements-dev.txt")
         );
         assert_eq!(commands.test.as_deref(), Some("python -m pytest"));
+        assert_eq!(
+            s.frameworks,
+            vec![Framework {
+                profile_id: "flask",
+                version: Some("3.1".into()),
+                root: "api".into()
+            }]
+        );
         assert!(
             commands
                 .run
