@@ -64,3 +64,31 @@ export function packageOf(roots: string[], path: string): string {
 
 /** `path` relative to its package folder. */
 export const inPackage = (root: string, path: string) => (root === "." ? path : path.slice(root.length + 1));
+
+/** The folder a package's dependencies install into: `.venv` for Python (#127), else `node_modules`. */
+export const dependenciesDir = (command: string) => (/^python\b/.test(command) ? ".venv" : "node_modules");
+
+/** The image checks run in, in Docker mode (#91): Python's for a Python project (#127), at the
+ * version its `requires-python` asks for (">=3.12" → python:3.12-slim), else Node's. */
+export function dockerImageFor(toolchains: readonly { id: string; required: string }[]): string {
+  const python = toolchains.find((t) => t.id === "python");
+  if (!python || toolchains.some((t) => t.id === "node")) return "node:22-slim";
+  const minor = /3\.(\d+)/.exec(python.required)?.[1];
+  return `python:3.${minor && Number(minor) >= 10 ? minor : "12"}-slim`;
+}
+
+/** A clear message when the command's toolchain isn't installed (#127), from what the shell said;
+ * null when it's another failure. Windows' `python` without Python opens the Store alias. */
+export function missingToolchain(command: string, output: string): string | null {
+  const program = /^\s*(\S+)/.exec(command)?.[1] ?? "";
+  if (!/^[\w.-]+$/.test(program)) return null;
+  // cmd: "'python' is not recognized…"; sh: "python: not found", "python: command not found".
+  const notFound =
+    new RegExp(`'${program}' is not recognized|\\b${program}: (command )?not found|${program}: No such file or directory`, "i").test(output) ||
+    (program === "python" && /Python was not found/i.test(output));
+  if (!notFound) return null;
+  if (program === "python") return "Python isn't installed (or isn't in PATH). Install Python 3, or run the checks in Docker (Settings).";
+  if (["npm", "pnpm", "yarn", "bun", "node"].includes(program))
+    return `${program} isn't installed (or isn't in PATH). Install Node.js, or run the checks in Docker (Settings).`;
+  return null;
+}

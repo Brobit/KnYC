@@ -3,6 +3,7 @@
 
 pub mod graph;
 pub mod intake;
+pub mod pyproject;
 pub mod scan;
 pub mod secrets;
 pub mod walk;

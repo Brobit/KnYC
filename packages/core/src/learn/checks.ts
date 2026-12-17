@@ -7,7 +7,7 @@ import type { DockerSpec, HttpRequest, HttpServer } from "../host/host.ts";
 import { REPORT_FILE } from "../pipeline/checks/existing.ts";
 import { failureExcerpt } from "../pipeline/checks/generated.ts";
 import { scriptsFrom, workflowProblems } from "../pipeline/checks/workflow.ts";
-import { builds, installs, type PackageCommands } from "../pipeline/packages.ts";
+import { builds, dependenciesDir, installs, missingToolchain, type PackageCommands } from "../pipeline/packages.ts";
 import type { Check, CheckRun } from "../schemas/check.ts";
 import type { PathProgress, Progress } from "../schemas/progress.ts";
 import type { CheckOutcome, DockerOutcome, HttpOutcome, UiOutcome } from "../sys/knyc-sys.ts";
@@ -58,11 +58,11 @@ export interface RunStepChecksInput {
 }
 
 /** Docker mode (#91): `installed` for runStepChecks, asking the container whether the package's
- * node_modules volume has anything in it. */
+ * node_modules (or .venv, #127) volume has anything in it. */
 export const installedInContainer =
   (run: RunStepChecksInput["run"]) =>
   async (root: string): Promise<boolean> =>
-    (await run({ command: 'test -n "$(ls -A node_modules 2>/dev/null)"', root, timeoutMs: 120_000 })).status === "pass";
+    (await run({ command: 'test -n "$(ls -A node_modules .venv 2>/dev/null)"', root, timeoutMs: 120_000 })).status === "pass";
 
 /** A Docker check's outcome as a CheckRun; without Docker, an error that says so. */
 export function dockerRun(checkId: string, outcome: DockerOutcome, at: string): CheckRun {
@@ -151,10 +151,14 @@ export async function runStepChecks(input: RunStepChecksInput): Promise<CheckRun
   // 1. Dependencies, once per package that installs (once at a workspace's root, #87).
   const commands = input.commands ?? [];
   for (const { root, command } of installs(commands)) {
-    const ready = input.installed ? await input.installed(root) : await files.exists(root === "." ? "node_modules" : `${root}/node_modules`);
+    const dir = dependenciesDir(command);
+    const ready = input.installed ? await input.installed(root) : await files.exists(root === "." ? dir : `${root}/${dir}`);
     if (ready) continue;
     const installed = await run({ command, root, timeoutMs: INSTALL_TIMEOUT_MS });
-    if (installed.status !== "pass") return failRest("error", `Installing the dependencies${root === "." ? "" : ` of ${root}`} failed.`, installed);
+    if (installed.status !== "pass") {
+      const missing = missingToolchain(command, `${installed.run?.stderr ?? ""}\n${installed.run?.stdout ?? ""}\n${installed.error ?? ""}`);
+      return failRest("error", missing ?? `Installing the dependencies${root === "." ? "" : ` of ${root}`} failed.`, installed);
+    }
   }
 
   // 2. The build, package by package. A build check is its package's build; the others need

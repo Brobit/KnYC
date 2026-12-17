@@ -7,6 +7,7 @@ pub mod docker;
 pub mod http;
 pub mod postgres;
 pub mod pty;
+pub mod python;
 pub mod report;
 pub mod run;
 pub mod stream;

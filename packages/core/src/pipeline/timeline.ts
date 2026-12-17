@@ -5,7 +5,7 @@
 import { joinPath, type Host } from "../host/host.ts";
 import type { LearningPath } from "../schemas/learning-path.ts";
 import { intakeProject, runCommand, type Graph, type Scan } from "../sys/knyc-sys.ts";
-import { builds, installs, packageCommands } from "./packages.ts";
+import { builds, installs, missingToolchain, packageCommands } from "./packages.ts";
 import { placeUnits, type PlanAnswer } from "./plan.ts";
 import { withNodeTypes } from "./setup.ts";
 import { sliceSource, type SliceContext } from "./slice.ts";
@@ -180,7 +180,10 @@ export async function buildTimeline(path: LearningPath, graph: Graph, scan: Scan
   for (const { root, command } of installs(commands)) {
     const dir = root === "." ? options.workDir : joinPath(options.workDir, root);
     const install = await runCommand(host, dir, command, { timeoutMs: options.installTimeoutMs ?? 10 * 60_000 });
-    if (install.status !== "pass") throw new Error(`installing dependencies${root === "." ? "" : ` in ${root}`} failed:\n${tail(install.run?.stderr ?? install.error ?? "")}`);
+    if (install.status !== "pass") {
+      const missing = missingToolchain(command, `${install.run?.stderr ?? ""}\n${install.run?.stdout ?? ""}\n${install.error ?? ""}`);
+      throw new Error(missing ?? `installing dependencies${root === "." ? "" : ` in ${root}`} failed:\n${tail(install.run?.stderr ?? install.error ?? "")}`);
+    }
   }
 
   const git = (...args: string[]) => host.git(options.workDir, args);
@@ -188,7 +191,7 @@ export async function buildTimeline(path: LearningPath, graph: Graph, scan: Scan
   await git("config", "user.name", "KnYC");
   await git("config", "user.email", "knyc@localhost");
   await git("config", "core.autocrlf", "false");
-  await host.appendFile(joinPath(options.workDir, ".git", "info", "exclude"), "node_modules/\ndist/\nbuild/\ncoverage/\n.knyc-*\n");
+  await host.appendFile(joinPath(options.workDir, ".git", "info", "exclude"), "node_modules/\ndist/\nbuild/\ncoverage/\n.knyc-*\n.venv/\n__pycache__/\n.pytest_cache/\n");
 
   const setupFixes = await fixSetup(host, options.workDir);
 
