@@ -8,6 +8,7 @@ import { z } from "zod";
 import type { AiClient } from "../../ai/client.ts";
 import type { CheckSource } from "../../learn/lesson.ts";
 import type { Step } from "../../schemas/learning-path.ts";
+import { fenceOf } from "../language.ts";
 
 export const GOAL_SYSTEM = `You edit one step of a learning path in KnYC, an app where developers rebuild a real codebase step by step until each step's checks pass.
 You rewrite the step's goal so a learner who reads only the goal knows what the checks will call or read.`;
@@ -31,7 +32,7 @@ export function goalPrompt(step: Pick<Step, "id" | "title" | "goal">, sources: C
     if (left <= 0) break;
     const code = source.code.length > left ? `${source.code.slice(0, left)}\n… (cut)` : source.code;
     left -= code.length;
-    parts.push(`"${source.label}" runs ${source.file}:\n\`\`\`js\n${code}\n\`\`\``);
+    parts.push(`"${source.label}" runs ${source.file}:\n\`\`\`${fenceOf(source.file)}\n${code}\n\`\`\``);
   }
   return `# Step ${step.id}: ${step.title}
 Current goal: ${step.goal}

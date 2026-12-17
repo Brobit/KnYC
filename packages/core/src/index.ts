@@ -58,6 +58,7 @@ export * from "./learn/progress.ts";
 export * from "./pipeline/checks/goal.ts";
 export * from "./pipeline/tracks.ts";
 export * from "./pipeline/packages.ts";
+export * from "./pipeline/language.ts";
 export * from "./pipeline/checks/http.ts";
 export * from "./pipeline/checks/ui.ts";
 export * from "./pipeline/checks/workflow.ts";

@@ -1,4 +1,5 @@
-//! Reads Jest / Vitest JSON reports (Vitest's `json` reporter uses Jest's format) into a small,
+//! Reads Jest / Vitest JSON reports (Vitest's `json` reporter uses Jest's format) and pytest's
+//! JUnit XML reports (#128) into a small,
 //! stable shape with what a learner (and the AI explaining a failure) needs: which test, where,
 //! expected vs received.
 
@@ -127,8 +128,12 @@ pub fn parse_failure(raw: &str, root: &str) -> Failure {
     }
 }
 
-/// Parses a Jest or Vitest JSON report. `root` is the project folder the tests ran in.
+/// Parses a Jest or Vitest JSON report, or a JUnit XML one (pytest). `root` is the project folder
+/// the tests ran in.
 pub fn parse_report(json: &str, root: &str) -> anyhow::Result<TestReport> {
+    if json.trim_start().starts_with('<') {
+        return parse_junit(json, root);
+    }
     let value: Value = serde_json::from_str(json)?;
     let mut tests = Vec::new();
     for suite in value["testResults"].as_array().into_iter().flatten() {
@@ -169,14 +174,183 @@ pub fn parse_report(json: &str, root: &str) -> anyhow::Result<TestReport> {
             });
         }
     }
+    Ok(summarize(tests))
+}
+
+fn summarize(tests: Vec<TestCase>) -> TestReport {
     let count = |s| tests.iter().filter(|t| t.status == s).count();
-    Ok(TestReport {
+    TestReport {
         success: count(TestStatus::Fail) == 0,
         passed: count(TestStatus::Pass),
         failed: count(TestStatus::Fail),
         skipped: count(TestStatus::Skip),
         tests,
-    })
+    }
+}
+
+static TESTCASE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?s)<testcase\b([^>]*?)(?:/>|>(.*?)</testcase>)").expect("valid regex")
+});
+static ATTRIBUTE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#"([\w:-]+)="([^"]*)""#).expect("valid regex"));
+static OUTCOME: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?s)<(failure|error|skipped)\b([^>]*?)(?:/>|>(.*?)</(?:failure|error|skipped)>)")
+        .expect("valid regex")
+});
+/// pytest's traceback line of a frame: "tests/test_api.py:23: AssertionError".
+static PY_LOCATION: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?m)^([^\s:][^:\n]*\.py):(\d+):").expect("valid regex"));
+/// "assert 200 == 201": the left side is what the code gave, the right what the test expects.
+static PY_ASSERT: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^(?:AssertionError: )?assert (.+?) (==|!=|in|not in|is|is not) (.+?)$")
+        .expect("valid regex")
+});
+
+fn unescape(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(i) = rest.find('&') {
+        out.push_str(&rest[..i]);
+        rest = &rest[i..];
+        let Some(end) = rest.find(';').filter(|&e| e <= 10) else {
+            out.push('&');
+            rest = &rest[1..];
+            continue;
+        };
+        let entity = &rest[1..end];
+        let decoded = match entity {
+            "lt" => Some('<'),
+            "gt" => Some('>'),
+            "amp" => Some('&'),
+            "quot" => Some('"'),
+            "apos" => Some('\''),
+            _ => entity
+                .strip_prefix("#x")
+                .and_then(|h| u32::from_str_radix(h, 16).ok())
+                .or_else(|| entity.strip_prefix('#').and_then(|d| d.parse().ok()))
+                .and_then(char::from_u32),
+        };
+        match decoded {
+            Some(c) => {
+                out.push(c);
+                rest = &rest[end + 1..];
+            }
+            None => {
+                out.push('&');
+                rest = &rest[1..];
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+fn attributes(text: &str) -> std::collections::HashMap<String, String> {
+    ATTRIBUTE
+        .captures_iter(text)
+        .map(|c| (c[1].to_string(), unescape(&c[2])))
+        .collect()
+}
+
+/// A pytest failure: its first message line, `assert`'s two sides, and the deepest frame in the
+/// project's own code (not a virtual environment).
+fn parse_py_failure(message: &str, text: &str, root: &str) -> Failure {
+    let first_e = text
+        .lines()
+        .filter_map(|l| l.strip_prefix('E'))
+        .map(str::trim)
+        .find(|l| !l.is_empty());
+    let first = message.lines().map(str::trim).find(|l| !l.is_empty());
+    // "collection failure", "failed on setup with …": the E line says what really happened.
+    let generic = first.is_none_or(|m| m == "collection failure" || m.starts_with("failed on "));
+    let message = (if generic { first_e.or(first) } else { first })
+        .unwrap_or("")
+        .to_string();
+    let (expected, actual) = match PY_ASSERT.captures(&message) {
+        Some(c) if &c[2] == "==" => (Some(c[3].to_string()), Some(c[1].to_string())),
+        _ => (None, None),
+    };
+    let location = PY_LOCATION
+        .captures_iter(text)
+        .map(|c| (relative(&c[1], root), c[2].parse::<u32>().ok()))
+        .filter(|(file, _)| {
+            !file.contains("site-packages") && !file.starts_with(".venv/") && !file.starts_with('/')
+        })
+        .last();
+    Failure {
+        message,
+        expected,
+        actual,
+        file: location.as_ref().map(|(f, _)| f.clone()),
+        line: location.and_then(|(_, l)| l),
+    }
+}
+
+/// Parses a JUnit XML report as pytest writes it with `-o junit_family=xunit1` (#128), which gives
+/// each test its file. A test is named "Class › test" (or "test"), so its key is
+/// "file › Class › test". A file that can't be collected is "file (could not run)".
+pub fn parse_junit(xml: &str, root: &str) -> anyhow::Result<TestReport> {
+    if !xml.contains("<testsuite") {
+        anyhow::bail!("not a JUnit report");
+    }
+    let mut tests = Vec::new();
+    for case in TESTCASE.captures_iter(xml) {
+        let attrs = attributes(&case[1]);
+        let body = case.get(2).map_or("", |m| m.as_str());
+        let classname = attrs.get("classname").cloned().unwrap_or_default();
+        let title = attrs.get("name").cloned().unwrap_or_default();
+        let file = attrs
+            .get("file")
+            .map(|f| relative(f, root))
+            .unwrap_or_else(|| format!("{}.py", classname.replace('.', "/")));
+        let module = file.trim_end_matches(".py").replace('/', ".");
+        let class = classname
+            .strip_prefix(&module)
+            .map(|c| c.trim_start_matches('.'))
+            .unwrap_or("");
+        let outcome = OUTCOME.captures(body);
+        let kind = outcome.as_ref().map(|o| o[1].to_string());
+        let status = match kind.as_deref() {
+            None => TestStatus::Pass,
+            Some("skipped") => TestStatus::Skip,
+            _ => TestStatus::Fail,
+        };
+        let failure = outcome
+            .as_ref()
+            .filter(|_| status == TestStatus::Fail)
+            .map(|o| {
+                let message = attributes(&o[2])
+                    .get("message")
+                    .cloned()
+                    .unwrap_or_default();
+                let text = unescape(o.get(3).map_or("", |m| m.as_str()));
+                parse_py_failure(&message, &text, root)
+            });
+        // A collection error: the module itself failed to import.
+        let collection = classname.is_empty() && kind.as_deref() == Some("error");
+        let (file, name) = if collection {
+            let file = attrs
+                .get("file")
+                .map(|f| relative(f, root))
+                .unwrap_or_else(|| format!("{}.py", title.replace('.', "/")));
+            (file.clone(), format!("{file} (could not run)"))
+        } else if class.is_empty() {
+            (file, title)
+        } else {
+            (file, format!("{} › {title}", class.replace('.', " › ")))
+        };
+        tests.push(TestCase {
+            file,
+            name,
+            status,
+            duration_ms: attrs
+                .get("time")
+                .and_then(|t| t.parse::<f64>().ok())
+                .map_or(0, |t| (t * 1000.0).round() as u64),
+            failure,
+        });
+    }
+    Ok(summarize(tests))
 }
 
 #[cfg(test)]
@@ -229,6 +403,66 @@ mod tests {
         assert_eq!(f.actual.as_deref(), Some("200"));
         assert_eq!(f.file.as_deref(), Some("tests/auth.test.ts"));
         assert_eq!(f.line, Some(12));
+    }
+
+    #[test]
+    fn pytest_junit_report() {
+        // pytest 9.2 with `-o junit_family=xunit1`, run on fastapi-notes with a bug and a broken file.
+        let xml = include_str!("../tests/fixtures/pytest-report.xml");
+        let r = parse_report(xml, "/work").unwrap();
+        assert!(!r.success);
+        let names: Vec<_> = r
+            .tests
+            .iter()
+            .map(|t| format!("{} › {}", t.file, t.name))
+            .collect();
+        assert!(
+            names.contains(&"tests/test_store.py › test_adds_lists_and_filters_notes".to_string())
+        );
+        assert!(names.contains(&"tests/test_classes.py › TestNotes › test_create".to_string()));
+        assert!(
+            names.contains(
+                &"tests/test_broken.py › tests/test_broken.py (could not run)".to_string()
+            )
+        );
+        let failing = r
+            .tests
+            .iter()
+            .find(|t| t.name == "test_creates_reads_updates_and_deletes_a_note")
+            .unwrap();
+        let failure = failing.failure.as_ref().unwrap();
+        assert_eq!(failure.message, "assert 200 == 201");
+        assert_eq!(
+            (failure.file.as_deref(), failure.line),
+            (Some("tests/test_api.py"), Some(7))
+        );
+        assert_eq!(
+            (failure.actual.as_deref(), failure.expected.as_deref()),
+            (Some("200"), Some("201"))
+        );
+        assert!(r.tests.iter().any(|t| t.status == TestStatus::Skip));
+        assert_eq!((r.passed, r.failed, r.skipped), (8, 3, 1));
+        // A test file that fails to load points at its own line, not at importlib's.
+        let broken = r
+            .tests
+            .iter()
+            .find(|t| t.file == "tests/test_broken.py")
+            .unwrap();
+        let broken = broken.failure.as_ref().unwrap();
+        assert_eq!(broken.line, Some(1));
+        assert!(
+            broken
+                .message
+                .starts_with("ImportError: cannot import name 'not_written_yet'")
+        );
+    }
+
+    #[test]
+    fn xml_entities() {
+        assert_eq!(
+            unescape("a &lt;b&gt; &amp; &quot;c&quot; &#10;&#x41; & d"),
+            "a <b> & \"c\" \nA & d"
+        );
     }
 
     #[test]

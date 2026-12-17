@@ -9,6 +9,7 @@ import { checkStrategy, learningPath, type CheckStrategy, type LearningPath, typ
 import type { Summaries } from "./summaries.ts";
 import type { TrackContract } from "./tracks.ts";
 import { describeUnits, hasBehavior, type Units } from "./units.ts";
+import { languageLabel } from "./language.ts";
 
 /**
  * Target step counts per size (design 02 ⑥), capped by how many units with behavior the project
@@ -191,7 +192,7 @@ export function planPrompt(input: PlanInput): string {
   return `Plan the "${input.track}" path at size "${input.size}": between ${range.min} and ${range.max} steps, grouped into milestones.
 
 # Project
-${summaries.project.name}: ${summaries.project.purpose}
+${summaries.project.name}: ${summaries.project.purpose}${languageLabel(units.atoms.map((a) => a.file)) ? `\nLanguage: ${languageLabel(units.atoms.map((a) => a.file))}` : ""}
 Architecture: ${summaries.project.architecture}
 Entry points: ${summaries.project.entryPoints.join(", ")}
 

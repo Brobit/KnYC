@@ -19,6 +19,7 @@ import { browserStatus, runDockerCheck, runHttpCheck, runUiCheck, type Graph, ty
 import { stepOfUnits, type Timeline } from "../timeline.ts";
 import { buildUnits, type Units } from "../units.ts";
 import { builds, inPackage, packageCommands, packageOf } from "../packages.ts";
+import { checkLanguageOf, pythonModule } from "../language.ts";
 import { buildOutDir, checkoutStep, compiledPath } from "../workspace.ts";
 import { mapTests, runSuiteAtStep, suitesOf, type SuiteRun, type TestMapping } from "./existing.ts";
 import { fragileCheck } from "./audit.ts";
@@ -29,6 +30,9 @@ import { scriptsFrom, workflowProblems } from "./workflow.ts";
 import { askForHttpChecks, describeHttpProblem, type HttpCandidate } from "./http.ts";
 import { askForUiChecks, describeUiProblem, uiCandidateFiles, type UiCandidate } from "./ui.ts";
 import { askForChecks, checkCommand, CHECKS_DIR, describeProblem, relativeImport, runCandidate, type CandidateCheck, type StepContext } from "./generated.ts";
+
+/** How a Python package's server runs when no profile says (#128): the scan's launcher reads PORT. */
+const PYTHON_RUN = { scripts: [], portEnv: "PORT", readyPaths: ["/"], port: 8000 };
 
 export interface StepChecks {
   stepId: string;
@@ -153,7 +157,7 @@ export async function prepareChecks(
           .filter((s) => s.exported && !s.name.includes(".") && (kept(`${src}#${s.name}`) || kept(src)))
           .map((s) => {
             const methods = symbols
-              .filter((m) => m.kind === "method" && m.name.startsWith(`${s.name}.`) && !m.name.endsWith(".constructor") && (kept(`${src}#${m.name}`) || kept(src)))
+              .filter((m) => m.kind === "method" && m.name.startsWith(`${s.name}.`) && !m.name.endsWith(".constructor") && !m.name.endsWith(".__init__") && (kept(`${src}#${m.name}`) || kept(src)))
               .map((m) => m.name.slice(s.name.length + 1));
             return `${s.kind} ${s.name}${methods.length ? ` (methods: ${methods.join(", ")})` : ""}`;
           });
@@ -199,16 +203,25 @@ export async function prepareChecks(
     const root = stepPackage(step);
     const checksDir = root === "." ? CHECKS_DIR : `${root}/${CHECKS_DIR}`;
     const pkg = scan.packages.find((p) => p.root === root) ?? scan.packages[0];
+    // A Python package's checks are pytest modules importing the source modules (#128).
+    const language = checkLanguageOf(pkg);
+    const python = language === "python";
     const ctx: StepContext = {
       step,
       diff: await git("diff", before, tag, "--", ...sources),
-      importPaths: new Map(sources.map((src) => [src, relativeImport(checksDir, compiledFromRoot(src))])),
-      dependencies: Object.keys(pkg?.dependencies ?? {}),
+      importPaths: new Map(
+        sources
+          .filter((src) => !python || (src.endsWith(".py") && packageOf(roots, src) === root))
+          .map((src) => [src, python ? pythonModule(inPackage(root, src)) : relativeImport(checksDir, compiledFromRoot(src))]),
+      ),
+      // pytest and a test client are dev dependencies, but checks need them (#128).
+      dependencies: [...Object.keys(pkg?.dependencies ?? {}), ...(python ? Object.keys(pkg?.devDependencies ?? {}) : [])],
+      language,
       exports: exportsAt(path.steps.indexOf(step), sources),
       context: await contextFor(tag, before, sources),
       profile,
     };
-    return { ctx, before, root, checksDir };
+    return { ctx, before, root, checksDir, language };
   }
 
   /**
@@ -219,9 +232,11 @@ export async function prepareChecks(
   async function httpChecksFor(step: Step, tag: string, entry: StepChecks): Promise<{ server: HttpCheckServer; candidates: HttpCandidate[] } | null> {
     const root = stepPackage(step);
     const start = packageCommands(scan).find((c) => c.root === root)?.run ?? undefined;
-    if (step.checkStrategy !== "http" || !profile.run || !start) return null;
+    // A Python server without a profile of its own (#128): the scan's run command reads PORT.
+    const run = profile.run ?? (checkLanguageOf(scan.packages.find((p) => p.root === root)) === "python" ? PYTHON_RUN : undefined);
+    if (step.checkStrategy !== "http" || !run || !start) return null;
     // Ready once any path answers: the profile's ready path may only exist from a later step.
-    const server: HttpCheckServer = { start, root, port: profile.run.port ?? 3000, readyPath: profile.run.readyPaths[0] ?? "/", portEnv: profile.run.portEnv ?? "PORT" };
+    const server: HttpCheckServer = { start, root, port: run.port ?? 3000, readyPath: run.readyPaths[0] ?? "/", portEnv: run.portEnv ?? "PORT" };
     const cwd = root === "." ? workDir : joinPath(workDir, root);
     const send = (requests: HttpRequest[]) => runHttpCheck(host, cwd, server, requests, 30_000);
 
@@ -415,7 +430,7 @@ export async function prepareChecks(
 
   /** Generated checks proven red → green for one step, and still green at the last step. */
   async function generatedFor(step: Step, tag: string, entry: StepChecks): Promise<CandidateCheck[]> {
-    const { ctx, before, root, checksDir } = await stepContextAt(step, tag);
+    const { ctx, before, root, checksDir, language } = await stepContextAt(step, tag);
 
     let problems: string[] = [];
     let accepted: CandidateCheck[] = [];
@@ -440,9 +455,14 @@ export async function prepareChecks(
       problems = [];
       // Fragile checks are refused before running: they could pass here and fail for the learner.
       const candidates = answer.checks
-        .map((c, i) => ({ ...c, root, file: `${checksDir}/${step.id}-${attempt + 1}-${i + 1}.test.mjs` }))
+        .map((c, i) => ({
+          ...c,
+          root,
+          // pytest collects test_*.py files (#128).
+          file: language === "python" ? `${checksDir}/test_${step.id}_${attempt + 1}_${i + 1}.py` : `${checksDir}/${step.id}-${attempt + 1}-${i + 1}.test.mjs`,
+        }))
         .filter((c) => {
-          const fragile = fragileCheck(c.code);
+          const fragile = fragileCheck(c.code, language);
           for (const problem of fragile) problems.push(`"${c.label}": ${problem}`);
           return fragile.length === 0;
         });
@@ -503,7 +523,8 @@ export async function prepareChecks(
       for (const s of wanted) {
         const head = lines.slice(s.startLine - 1, Math.min(s.endLine, s.startLine + 3)).join("\n");
         if (!head.trim()) continue;
-        const cut = head.search(/\{\s*$|\{\s*\n|=>/m);
+        // Python (#128): the header ends with the line's colon ("def add(self, note: NoteIn) -> Note:").
+        const cut = file.endsWith(".py") ? head.search(/:\s*(?:\n|$)/) : head.search(/\{\s*$|\{\s*\n|=>/m);
         declarations.push(`${file}: ${(cut > 0 ? head.slice(0, cut) : head).replace(/\s+/g, " ").trim()}`);
       }
     }
@@ -605,7 +626,8 @@ export async function prepareChecks(
     for (const test of existing) {
       const name = test.split(" › ").slice(1).join(" › ");
       const suite = suiteOf(test);
-      add({ label: name, origin: "repo", timeoutMs: 120_000, validation: proven, spec: { kind: "test", root: suite.root, runner: suite.runner as "vitest", command: suite.command, filter: [name], files: [], ...(database ? { database } : {}) } });
+      const command = mapping.isolated?.includes(test) && suite.isolated ? suite.isolated : suite.command;
+      add({ label: name, origin: "repo", timeoutMs: 120_000, validation: proven, spec: { kind: "test", root: suite.root, runner: suite.runner as "vitest", command, filter: [name], files: [], ...(database ? { database } : {}) } });
     }
     for (const check of generated) {
       files.set(check.file, check.code);
