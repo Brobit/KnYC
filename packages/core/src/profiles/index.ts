@@ -5,11 +5,13 @@ import { express } from "./express.ts";
 import { fastify } from "./fastify.ts";
 import { django } from "./django.ts";
 import { fastapi } from "./fastapi.ts";
+import { flask } from "./flask.ts";
 import { nestjs } from "./nestjs.ts";
 import { nextjs } from "./nextjs.ts";
 import { prisma } from "./prisma.ts";
 import { drizzle } from "./drizzle.ts";
 import { typeorm } from "./typeorm.ts";
+import { sqlalchemy } from "./sqlalchemy.ts";
 import { deployment } from "./deployment.ts";
 import { react } from "./react.ts";
 import { vue } from "./vue.ts";
@@ -22,7 +24,7 @@ export type { FileTrack, Profile, TrackRule } from "./types.ts";
 export { generic } from "./generic.ts";
 export { globToRegExp, matchesGlob } from "./glob.ts";
 
-export const PROFILES: Profile[] = [express, nestjs, fastify, fastapi, django, nextjs, react, vue, angular, prisma, typeorm, drizzle];
+export const PROFILES: Profile[] = [express, nestjs, fastify, fastapi, django, flask, nextjs, react, vue, angular, prisma, typeorm, drizzle, sqlalchemy];
 
 /** Profiles by the scan's framework id. */
 export const profiles: Record<string, Profile> = Object.fromEntries(PROFILES.map((p) => [p.id, p]));

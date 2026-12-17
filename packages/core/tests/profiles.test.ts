@@ -11,6 +11,7 @@ import {
   graphSchema,
   isFrontendFramework,
   learningPath,
+  matchesGlob,
   planPrompt,
   profileFor,
   profileForTrack,
@@ -141,6 +142,33 @@ describe("track rules", () => {
     expect(database.lessonHints.join(" ")).toContain("makemigrations");
     // A separate ORM still wins the database track.
     expect(profileForTrack(["express", "prisma"], "database").id).toBe("prisma");
+  });
+
+  it("put a Flask project's files in their tracks, with SQLAlchemy's on the database track (#131)", () => {
+    const frameworks = ["flask 3.1.3", "sqlalchemy 2.1.10"];
+    const flask = profileFor(frameworks);
+    expect(flask).toMatchObject({ id: "flask", label: "Flask", kind: "backend", run: { portEnv: "PORT", port: 8000 } });
+    expect(flask.check.hints.join(" ")).toContain("test_client");
+    const database = profileForTrack(frameworks, "database");
+    expect(database).toMatchObject({ id: "sqlalchemy", kind: "database" });
+    expect(database.check.recipe).toContain('command.upgrade(config, "head")');
+    expect(database.lessonHints.join(" ")).toContain("--autogenerate");
+    expect(profileForTrack(frameworks, "backend").id).toBe("flask");
+    const paths = ["links/models.py", "links/db.py", "alembic.ini", "alembic/env.py", "alembic/versions/0001_links.py", "app/repositories/links.py", "links/services.py", "links/session.py", "links/blueprints/api.py", "wsgi.py"];
+    // The ORM's rules first, then the web framework's (as splitByRules tries them).
+    const track = (path: string) => (database.trackRules.some((r) => matchesGlob(path, r.glob)) ? trackOf(database, path) : trackOf(flask, path));
+    expect(Object.fromEntries(paths.map((path) => [path, track(path)]))).toEqual({
+      "links/models.py": "database",
+      "links/db.py": "database",
+      "alembic.ini": "database",
+      "alembic/env.py": "database",
+      "alembic/versions/0001_links.py": "database",
+      "app/repositories/links.py": "database",
+      "links/services.py": "backend",
+      "links/session.py": "backend",
+      "links/blueprints/api.py": "backend",
+      "wsgi.py": "backend",
+    });
   });
 
   it("put a FastAPI project's files in their tracks, run on uvicorn's port (#129)", () => {

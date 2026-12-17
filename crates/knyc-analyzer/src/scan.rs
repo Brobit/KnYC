@@ -317,8 +317,17 @@ fn frameworks(walked: &Walk, packages: &[Package]) -> Vec<Framework> {
             ("fastapi", "fastapi"),
             ("django", "django"),
             ("flask", "flask"),
+            // An ORM, like Prisma next to Express (#131); Flask-SQLAlchemy brings it.
+            ("sqlalchemy", "sqlalchemy"),
+            ("flask-sqlalchemy", "sqlalchemy"),
         ] {
             if let Some(spec) = dependency(package, dep) {
+                if found
+                    .iter()
+                    .any(|f: &Framework| f.profile_id == profile_id && f.root == package.root)
+                {
+                    continue;
+                }
                 let version = clean_version(spec.split([',', ';']).next().unwrap_or(""));
                 found.push(Framework {
                     profile_id,
@@ -805,6 +814,41 @@ mod tests {
         assert!(build.contains("for p in files if dj and p.parts"));
         let run = commands.run.as_deref().unwrap();
         assert!(run.find("'migrate'").unwrap() < run.find("'runserver'").unwrap());
+    }
+
+    #[test]
+    fn flask_factory_with_alembic_migrates_before_running() {
+        let dir = tempfile::tempdir().unwrap();
+        write(
+            dir.path(),
+            "pyproject.toml",
+            "[project]\nname = \"links\"\ndependencies = [\"flask==3.1.3\", \"SQLAlchemy==2.1.10\", \"flask-sqlalchemy\"]\n",
+        );
+        write(dir.path(), "alembic.ini", "[alembic]\n");
+        write(
+            dir.path(),
+            "links/__init__.py",
+            "from flask import Flask\n\n\ndef create_app(overrides: dict | None = None) -> Flask:\n    app = Flask(__name__)\n    return app\n",
+        );
+        write(
+            dir.path(),
+            "wsgi.py",
+            "from links import create_app\n\napp = create_app()\n",
+        );
+        let s = scan_dir(dir.path());
+        let ids: Vec<_> = s.frameworks.iter().map(|f| f.profile_id).collect();
+        assert_eq!(ids, vec!["flask", "sqlalchemy"]);
+        assert_eq!(s.frameworks[1].version.as_deref(), Some("2.1.10"));
+        let run = s.commands[0].run.as_deref().unwrap();
+        let upgrade = run.find("main(argv=['upgrade','head'])").unwrap();
+        assert!(upgrade < run.find("import_module('wsgi').app.run(").unwrap());
+        assert!(
+            s.commands[0]
+                .build
+                .as_deref()
+                .unwrap()
+                .contains("script.py.mako")
+        );
     }
 
     #[test]

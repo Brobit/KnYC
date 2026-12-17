@@ -199,6 +199,65 @@ pub fn django_tables(source: &str, path: &str) -> BTreeMap<String, String> {
     tables
 }
 
+static PY_CLASS: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?m)^class\s+(\w+)\s*\(").unwrap());
+static SA_TABLENAME: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"(?m)^[ \t]+__tablename__\s*(?::[^=\n]*)?=\s*['"](\w+)['"]"#).unwrap()
+});
+static ALEMBIC_OPERATION: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r#"\bop\.(?:create_table|drop_table|add_column|drop_column|alter_column|batch_alter_table|create_unique_constraint|create_check_constraint|bulk_insert)\(\s*['"](\w+)['"]"#,
+    )
+    .unwrap()
+});
+static ALEMBIC_RENAME: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"\bop\.rename_table\(\s*['"](\w+)['"]\s*,\s*['"](\w+)['"]"#).unwrap()
+});
+static ALEMBIC_INDEX: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"\bop\.(?:create_index|drop_index)\([^,()]*(?:\([^()]*\))?[^,()]*,\s*(?:table_name\s*=\s*)?['"](\w+)['"]"#).unwrap()
+});
+static SA_FOREIGN_KEY: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"\bForeignKey(?:Constraint)?\((?:[^()'"]|'[^'.]*'|"[^".]*"|\[[^\]]*?)*?['"](\w+)\.\w+['"]"#).unwrap()
+});
+
+/// The tables a SQLAlchemy model file or an Alembic migration touches (#131): a mapped class with
+/// `__tablename__ = "links"` is "links" → Link; a migration (a file under `versions/` with a
+/// `revision`) touches the tables its `op.*` calls name, and the ones its foreign keys point to.
+pub fn sqlalchemy_tables(source: &str, path: &str) -> BTreeMap<String, String> {
+    let mut tables = BTreeMap::new();
+    let migration = path.split('/').rev().skip(1).any(|d| d == "versions")
+        && source.contains("revision")
+        && source.contains("def upgrade");
+    if migration {
+        for c in ALEMBIC_OPERATION.captures_iter(source) {
+            tables.insert(c[1].to_string(), String::new());
+        }
+        for c in ALEMBIC_RENAME.captures_iter(source) {
+            tables.insert(c[1].to_string(), String::new());
+            tables.insert(c[2].to_string(), String::new());
+        }
+        for c in ALEMBIC_INDEX.captures_iter(source) {
+            tables.insert(c[1].to_string(), String::new());
+        }
+        for c in SA_FOREIGN_KEY.captures_iter(source) {
+            tables.insert(c[1].to_string(), String::new());
+        }
+        return tables;
+    }
+    let classes: Vec<_> = PY_CLASS.captures_iter(source).collect();
+    for c in SA_TABLENAME.captures_iter(source) {
+        let at = c.get(0).unwrap().start();
+        if let Some(class) = classes
+            .iter()
+            .rev()
+            .find(|k| k.get(0).unwrap().start() < at)
+        {
+            tables.insert(c[1].to_string(), class[1].to_string());
+        }
+    }
+    tables
+}
+
 /// TypeORM's default table name: "BookLoan" → "book_loan".
 fn snake_case(name: &str) -> String {
     let mut out = String::new();
@@ -235,6 +294,28 @@ mod tests {
         assert!(t.values().all(String::is_empty));
         assert!(django_tables("", "catalog/migrations/__init__.py").is_empty());
         assert!(django_tables(models, "catalog/views.py").is_empty());
+    }
+
+    #[test]
+    fn sqlalchemy_models_and_alembic_migrations() {
+        let models = "class Base(DeclarativeBase):\n    pass\n\n\nclass Link(Base):\n    __tablename__ = \"links\"\n    id: Mapped[int] = mapped_column(primary_key=True)\n\n\nclass Click(Base):\n    __tablename__: str = 'clicks'\n    link_id: Mapped[int] = mapped_column(ForeignKey(\"links.id\"))\n";
+        let t = sqlalchemy_tables(models, "links/models.py");
+        assert_eq!(
+            t.into_iter().collect::<Vec<_>>(),
+            vec![
+                ("clicks".into(), "Click".into()),
+                ("links".into(), "Link".into())
+            ]
+        );
+        let migration = "revision = '0002'\ndown_revision = '0001'\n\ndef upgrade() -> None:\n    op.create_table('clicks',\n    sa.Column('link_id', sa.Integer(), nullable=False),\n    sa.ForeignKeyConstraint(['link_id'], ['links.id'], ondelete='CASCADE'),\n    )\n    op.create_index(op.f('ix_tags_name'), 'tags', ['name'])\n    with op.batch_alter_table('users', schema=None) as batch_op:\n        batch_op.add_column(sa.Column('title', sa.String(200)))\n";
+        let t = sqlalchemy_tables(migration, "alembic/versions/0002_clicks.py");
+        assert_eq!(
+            t.keys().collect::<Vec<_>>(),
+            vec!["clicks", "links", "tags", "users"]
+        );
+        assert!(t.values().all(String::is_empty));
+        assert!(sqlalchemy_tables(migration, "links/services.py").is_empty());
+        assert!(sqlalchemy_tables("x = 1\n", "alembic/env.py").is_empty());
     }
 
     const SCHEMA: &str = r#"generator client {
