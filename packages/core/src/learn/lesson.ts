@@ -12,6 +12,7 @@ import type { Check } from "../schemas/check.ts";
 import type { ModelRef } from "../schemas/common.ts";
 import type { LearningPath } from "../schemas/learning-path.ts";
 import { lesson as lessonSchema, type Lesson } from "../schemas/lesson.ts";
+import { fenceOf, languageLabel } from "../pipeline/language.ts";
 
 export const LESSON_SYSTEM = `You are the teacher in KnYC, an app where developers learn a real codebase by rebuilding it from an empty folder, one step at a time, until the step's checks pass.
 You write the lesson for one step: what to build, why, and how it fits the project. You know the original code of the step, but you never hand it over: the learner writes it.`;
@@ -55,6 +56,8 @@ export interface LessonInput {
 }
 
 const TEST_TITLE = /\b(?:it|test)\s*\(\s*(["'`])(.+?)\1/g;
+/** pytest (#128): `def test_x(`; a check's filter is "test_x" or "Class › test_x". */
+const PYTEST_TITLE = /^\s*(?:async\s+)?def\s+()(test_\w*)\s*\(/gm;
 
 /**
  * The code behind a step's checks: a generated check's own file, or the project's test file whose
@@ -80,7 +83,7 @@ export function checkSources(checks: Check[], generated: Map<string, string>, te
       continue;
     }
     for (const [file, code] of testFiles) {
-      const titles = [...code.matchAll(TEST_TITLE)].map((m) => m[2]!);
+      const titles = [...code.matchAll(file.endsWith(".py") ? PYTEST_TITLE : TEST_TITLE)].map((m) => m[2]!);
       if (check.spec.filter.some((name) => titles.some((title) => name === title || name.endsWith(` ${title}`)))) add(check.label, file, code);
     }
   }
@@ -97,7 +100,7 @@ function checksSection(checks: CheckSource[]): string {
     }
     const code = check.code.length > left ? `${check.code.slice(0, left)}\n… (cut)` : check.code;
     left -= code.length;
-    parts.push(`"${check.label}" runs ${check.file}:\n\`\`\`js\n${code}\n\`\`\``);
+    parts.push(`"${check.label}" runs ${check.file}:\n\`\`\`${fenceOf(check.file)}\n${code}\n\`\`\``);
   }
   return parts.join("\n\n");
 }
@@ -129,7 +132,7 @@ ${path.steps
 # This step: ${step.id} "${step.title}"${milestone ? ` (milestone "${milestone.title}": ${milestone.summary})` : ""}
 Goal: ${step.goal}
 Concepts: ${step.concepts.join(", ") || "-"}
-Files: ${[...files].join(", ")}
+Files: ${[...files].join(", ")}${languageLabel(files) ? `\nLanguage: ${languageLabel(files)}` : ""}
 ${roles.map((f) => `- ${f.path}: ${f.role}. ${f.summary}`).join("\n")}
 
 # The original's change for this step (for you only)

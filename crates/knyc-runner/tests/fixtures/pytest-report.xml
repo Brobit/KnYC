@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="1" failures="2" skipped="1" tests="12" time="0.503" timestamp="2026-12-17T08:39:30.906766+00:00" hostname="knyc"><testcase classname="" name="tests.test_broken" file="tests/test_broken.py" time="0.000"><error message="collection failure">ImportError while importing test module '/work/tests/test_broken.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+/usr/local/lib/python3.12/importlib/__init__.py:90: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/test_broken.py:1: in &lt;module&gt;
+    from app.store import not_written_yet
+E   ImportError: cannot import name 'not_written_yet' from 'app.store' (/work/app/store.py)</error></testcase><testcase classname="tests.test_api" name="test_health" file="tests/test_api.py" line="0" time="0.022" /><testcase classname="tests.test_api" name="test_creates_reads_updates_and_deletes_a_note" file="tests/test_api.py" line="4" time="0.031"><failure message="assert 200 == 201&#10; +  where 200 = &lt;Response [200 OK]&gt;.status_code">client = &lt;starlette.testclient.TestClient object at 0x7f60543c68a0&gt;
+
+    def test_creates_reads_updates_and_deletes_a_note(client):
+        created = client.post("/notes", json={"text": "buy milk", "tags": ["Home"]})
+&gt;       assert created.status_code == 201
+E       assert 200 == 201
+E        +  where 200 = &lt;Response [200 OK]&gt;.status_code
+
+tests/test_api.py:7: AssertionError</failure></testcase><testcase classname="tests.test_api" name="test_filters_and_counts_tags" file="tests/test_api.py" line="15" time="0.033" /><testcase classname="tests.test_api" name="test_rejects_bad_notes_and_a_full_store" file="tests/test_api.py" line="22" time="0.033" /><testcase classname="tests.test_classes.TestNotes" name="test_create" file="tests/test_classes.py" line="7" time="0.000"><failure message="pydantic_core._pydantic_core.ValidationError: 1 validation error for NoteIn&#10;text&#10;  Field required [type=missing, input_value={'title': 'a'}, input_type=dict]&#10;    For further information visit https://errors.pydantic.dev/2.14/v/missing">self = &lt;test_classes.TestNotes object at 0x7f60543a6a20&gt;
+
+    def test_create(self):
+        store = NotesStore()
+&gt;       assert store.add(NoteIn(title="a")).title == "a"
+                         ^^^^^^^^^^^^^^^^^
+E       pydantic_core._pydantic_core.ValidationError: 1 validation error for NoteIn
+E       text
+E         Field required [type=missing, input_value={'title': 'a'}, input_type=dict]
+E           For further information visit https://errors.pydantic.dev/2.14/v/missing
+
+tests/test_classes.py:10: ValidationError</failure></testcase><testcase classname="tests.test_classes.TestNotes" name="test_later" file="tests/test_classes.py" line="11" time="0.000"><skipped type="pytest.skip" message="later">/work/tests/test_classes.py:12: later</skipped></testcase><testcase classname="tests.test_models" name="test_tags_are_trimmed_lowercased_and_unique" file="tests/test_models.py" line="6" time="0.000" /><testcase classname="tests.test_models" name="test_text_is_required_and_bounded" file="tests/test_models.py" line="10" time="0.000" /><testcase classname="tests.test_store" name="test_adds_lists_and_filters_notes" file="tests/test_store.py" line="6" time="0.000" /><testcase classname="tests.test_store" name="test_counts_tags" file="tests/test_store.py" line="16" time="0.001" /><testcase classname="tests.test_store" name="test_refuses_missing_notes_and_a_full_store" file="tests/test_store.py" line="23" time="0.001" /></testsuite></testsuites>

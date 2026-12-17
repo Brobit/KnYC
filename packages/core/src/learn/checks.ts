@@ -4,7 +4,7 @@
 // project's own tests) are copied in only while the checks run.
 
 import type { DockerSpec, HttpRequest, HttpServer } from "../host/host.ts";
-import { REPORT_FILE } from "../pipeline/checks/existing.ts";
+import { reportFileFor } from "../pipeline/checks/existing.ts";
 import { failureExcerpt } from "../pipeline/checks/generated.ts";
 import { scriptsFrom, workflowProblems } from "../pipeline/checks/workflow.ts";
 import { builds, dependenciesDir, installs, missingToolchain, type PackageCommands } from "../pipeline/packages.ts";
@@ -193,9 +193,10 @@ export async function runStepChecks(input: RunStepChecksInput): Promise<CheckRun
     for (const check of repo) if (check.spec.kind === "test") suites.set(`${check.spec.root}\u0000${check.spec.command}`, [...(suites.get(`${check.spec.root}\u0000${check.spec.command}`) ?? []), check]);
     for (const list of suites.values()) {
       const spec = list[0]!.spec as Extract<Check["spec"], { kind: "test" }>;
-      copied.push(spec.root === "." ? REPORT_FILE : `${spec.root}/${REPORT_FILE}`);
+      const report = reportFileFor(spec.runner);
+      copied.push(spec.root === "." ? report : `${spec.root}/${report}`);
       const timeoutMs = Math.max(...list.map((c) => c.timeoutMs));
-      const outcome = await run({ command: spec.command, root: spec.root, timeoutMs, report: REPORT_FILE, ...(spec.database ? { database: spec.database } : {}) });
+      const outcome = await run({ command: spec.command, root: spec.root, timeoutMs, report, ...(spec.database ? { database: spec.database } : {}) });
       for (const check of list) {
         const name = check.spec.kind === "test" ? check.spec.filter[0] : undefined;
         const test = outcome.tests?.tests.find((t) => t.name === name);

@@ -14,7 +14,17 @@ export const scanSchema = z.looseObject({
   languages: z.array(z.object({ id: z.string(), files: z.number(), loc: z.number() })),
   frameworks: z.array(z.object({ profileId: z.string(), version: z.string().nullable(), root: z.string() })),
   testRunners: z.array(z.object({ runner: z.string(), root: z.string() })),
-  packages: z.array(z.looseObject({ root: z.string(), dependencies: z.record(z.string(), z.string()) })).default([]),
+  packages: z
+    .array(
+      z.looseObject({
+        root: z.string(),
+        dependencies: z.record(z.string(), z.string()),
+        /** "javascript" (package.json) or "python" (pyproject.toml / requirements.txt, #127). */
+        language: z.string().optional(),
+        devDependencies: z.record(z.string(), z.string()).optional(),
+      }),
+    )
+    .default([]),
   commands: z.array(
     z.object({
       root: z.string(),

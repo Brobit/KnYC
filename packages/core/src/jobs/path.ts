@@ -173,16 +173,16 @@ export function pathStages(job: Job, deps: AnalysisDependencies & { pipeline?: P
         if (ready() === total) return;
 
         const { scan, graph, units } = await loadInputs();
-        const saved = await tryRead(paths.testMapping, (raw) => raw as { byStep: [string, string[]][]; discarded: TestMapping["discarded"] });
+        const saved = await tryRead(paths.testMapping, (raw) => raw as { byStep: [string, string[]][]; discarded: TestMapping["discarded"]; isolated?: string[] });
         const preparation = await pipeline.checks(path, timeline, graph, scan, {
           host,
           sourceRoot: analysis.sandbox,
           client: clientFor(context),
-          mapping: saved ? { byStep: new Map(saved.byStep), discarded: saved.discarded } : undefined,
+          mapping: saved ? { byStep: new Map(saved.byStep), discarded: saved.discarded, ...(saved.isolated ? { isolated: saved.isolated } : {}) } : undefined,
           units,
           ...(deps.ui ? { ui: deps.ui } : {}),
         });
-        if (!saved) await save(paths.testMapping, { byStep: [...preparation.mapping.byStep], discarded: preparation.mapping.discarded });
+        if (!saved) await save(paths.testMapping, { byStep: [...preparation.mapping.byStep], discarded: preparation.mapping.discarded, ...(preparation.mapping.isolated ? { isolated: preparation.mapping.isolated } : {}) });
 
         // In order: step 1 first, so the learner can start; the others follow in the background.
         for (const step of path.steps) {

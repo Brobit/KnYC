@@ -1,6 +1,7 @@
 // Stage ⑧, part 2 (design/02): checks written by the AI for steps the project's tests don't
 // cover. They use Node's built-in test runner on the compiled code, so they need no extra
-// dependency. Each one must fail before its step, pass at its step, and pass at the last step.
+// dependency; in a Python project, pytest on the source modules (#128). Each one must fail
+// before its step, pass at its step, and pass at the last step.
 
 import { z } from "zod";
 import type { AiClient } from "../../ai/client.ts";
@@ -9,6 +10,8 @@ import type { Profile } from "../../profiles/index.ts";
 import type { Step } from "../../schemas/learning-path.ts";
 import { runCommand, type CheckOutcome } from "../../sys/knyc-sys.ts";
 import type { Database } from "../database.ts";
+import { fenceOf, type CheckLanguage } from "../language.ts";
+import { PYTEST } from "./existing.ts";
 
 export const CHECKS_DIR = ".knyc-checks";
 
@@ -16,12 +19,19 @@ export const CHECKS_SYSTEM = `You write automated checks for KnYC, an app that t
 A check proves that one step is done: it must FAIL on the code before the step and PASS on the code after it.
 Write small, deterministic tests with Node's built-in test runner. Only test behavior the step adds.`;
 
+/** The same for a Python project (#128): pytest. */
+export const PYTHON_CHECKS_SYSTEM = `You write automated checks for KnYC, an app that teaches a codebase by having learners rebuild it step by step.
+A check proves that one step is done: it must FAIL on the code before the step and PASS on the code after it.
+The project is written in Python: write small, deterministic pytest tests. Only test behavior the step adds.`;
+
+export const checksSystem = (language: CheckLanguage = "javascript") => (language === "python" ? PYTHON_CHECKS_SYSTEM : CHECKS_SYSTEM);
+
 export const generatedAnswer = z.object({
   checks: z
     .array(
       z.object({
         label: z.string().min(5).max(80).describe("Shown to the learner: 'POST /notes returns 201'"),
-        code: z.string().min(20).describe("A complete ESM test file (node:test, node:assert/strict)"),
+        code: z.string().min(20).describe("A complete test file: ESM with node:test and node:assert/strict, or a pytest module in a Python project"),
       }),
     )
     .max(3)
@@ -34,7 +44,8 @@ export interface StepContext {
   step: Step;
   /** `git diff` of the step's source changes. */
   diff: string;
-  /** Source file → specifier to import its compiled code from the checks folder. */
+  /** Source file → specifier to import its compiled code from the checks folder (a Python module
+   * name, "app.store", in a Python project). */
   importPaths: Map<string, string>;
   /** Package dependencies the tests may import (e.g. express). */
   dependencies: string[];
@@ -47,31 +58,31 @@ export interface StepContext {
   context: Map<string, string>;
   /** The project's framework profile: how its steps are usually checked (#85). */
   profile?: Profile;
+  /** What the checks are written in (#128); JavaScript by default. */
+  language?: CheckLanguage;
 }
 
-export function checksPrompt(ctx: StepContext, problems: string[] = []): string {
-  return `Step ${ctx.step.id}: ${ctx.step.title}
-Goal: ${ctx.step.goal}
-
-The code this step adds (diff from the previous step):
-\`\`\`diff
-${ctx.diff}
-\`\`\`
-
-What each module exports at this step (use these exact names; nothing else exists):
-${[...ctx.exports].map(([src, names]) => `- ${src}: ${names.join("; ") || "nothing"}`).join("\n")}
-${[...ctx.context]
-  .map(([src, code]) => `\nSource of ${src}, which the new code uses:\n\`\`\`ts\n${code}\n\`\`\``)
-  .join("")}
-${
-  ctx.profile && ctx.profile.check.hints.length > 0
-    ? `
-How steps of ${ctx.profile.kind === "generic" ? "projects like this one" : `${ctx.profile.label} projects`} are usually checked:
-${ctx.profile.check.hints.map((h) => `- ${h}`).join("\n")}
-${ctx.profile.check.recipe ? `\nCode that works for this, to copy into a check:\n\`\`\`js\n${ctx.profile.check.recipe}\n\`\`\`\n` : ""}`
-    : ""
-}
-Rules for each check file:
+/** The rules for a check file, per language. */
+function fileRules(ctx: StepContext): string {
+  if (ctx.language === "python") {
+    return `Rules for each check file:
+- A pytest module, run with \`python -m pytest <file>\` from the project root (the project's folder is importable). Name the
+  test functions test_*. Plain \`assert\` statements; pytest.raises for expected errors.
+- Use only the standard library, pytest, and these packages if useful: ${ctx.dependencies.join(", ") || "none"}.
+- Import the project's code from its source modules, with exactly these module names:
+${[...ctx.importPaths].map(([src, module]) => `  - ${src} → ${module}`).join("\n")}
+- Before this step, the modules or functions it adds don't exist: the check must fail then (a failing import is fine).
+- Test behavior: call the code and assert on what it returns or does. A check that only imports a module, or only
+  checks that something exists or is callable, proves nothing. If the step only adds types or nothing callable,
+  return no checks and say why.
+- Use only the public API: names without a leading underscore, constructor arguments, methods and what they return.
+  Never read or set an object's internal attributes (no \`store._now = …\`): the learner may name them differently.
+  To control time or randomness, pass it in the way the code allows (a constructor parameter), or don't assert on it.
+- Web apps: call them in-process (FastAPI's TestClient, Flask's test_client, Django's test Client) when the step
+  provides the app object; never start a server on a fixed port.
+- No sleeps longer than 2 seconds, no network access outside localhost, no files written outside pytest's tmp_path.`;
+  }
+  return `Rules for each check file:
 - ESM JavaScript, run with \`node --test <file>\` from the project root after the project is built.
 - Use only node:test, node:assert/strict, global fetch, and these packages if useful: ${ctx.dependencies.join(", ") || "none"}.
 - Import the project's code from its compiled output, with exactly these specifiers:
@@ -87,7 +98,32 @@ ${[...ctx.importPaths].map(([src, spec]) => `  - ${src} → "${spec}"`).join("\n
   project's own entry point as a process, first get a free port (listen on 0 with node:net, read it, close),
   pass it through PORT, and wait until fetch succeeds; never use a fixed port, and don't depend on the exact
   text the program prints unless the goal states it.
-- No timers longer than 2 seconds, no network access outside localhost, no files written.
+- No timers longer than 2 seconds, no network access outside localhost, no files written.`;
+}
+
+export function checksPrompt(ctx: StepContext, problems: string[] = []): string {
+  return `Step ${ctx.step.id}: ${ctx.step.title}${ctx.language === "python" ? "\nLanguage: Python (write the checks with pytest)" : ""}
+Goal: ${ctx.step.goal}
+
+The code this step adds (diff from the previous step):
+\`\`\`diff
+${ctx.diff}
+\`\`\`
+
+What each module exports at this step (use these exact names; nothing else exists):
+${[...ctx.exports].map(([src, names]) => `- ${src}: ${names.join("; ") || "nothing"}`).join("\n")}
+${[...ctx.context]
+  .map(([src, code]) => `\nSource of ${src}, which the new code uses:\n\`\`\`${fenceOf(src)}\n${code}\n\`\`\``)
+  .join("")}
+${
+  ctx.profile && ctx.profile.check.hints.length > 0
+    ? `
+How steps of ${ctx.profile.kind === "generic" ? "projects like this one" : `${ctx.profile.label} projects`} are usually checked:
+${ctx.profile.check.hints.map((h) => `- ${h}`).join("\n")}
+${ctx.profile.check.recipe && ctx.language !== "python" ? `\nCode that works for this, to copy into a check:\n\`\`\`js\n${ctx.profile.check.recipe}\n\`\`\`\n` : ""}`
+    : ""
+}
+${fileRules(ctx)}
 ${
   problems.length > 0
     ? `
@@ -107,10 +143,11 @@ export interface CandidateCheck {
   root?: string;
 }
 
-/** The command that runs a generated check, from its package folder. */
+/** The command that runs a generated check, from its package folder: pytest for a Python one (#128). */
 export function checkCommand(check: Pick<CandidateCheck, "file" | "root">): string {
   const root = check.root ?? ".";
-  return `node --test ${root === "." ? check.file : check.file.slice(root.length + 1)}`;
+  const file = root === "." ? check.file : check.file.slice(root.length + 1);
+  return file.endsWith(".py") ? `${PYTEST} ${file}` : `node --test ${file}`;
 }
 
 /** Writes a check into the working copy and runs it in its package. */
@@ -142,7 +179,8 @@ export function failureExcerpt(outcome: CheckOutcome, max = 25): string {
     .split("\n")
     .map((l) => l.replace(/^#\s?/, "").trimEnd())
     .filter((l) => l.trim() && !/^\s+at\s/.test(l));
-  const important = lines.filter((l) => ERROR_LINE.test(l));
+  // pytest (#128): its "E   …" lines say what went wrong; they come before the source lines.
+  const important = [...lines.filter((l) => /^E\s/.test(l)), ...lines.filter((l) => ERROR_LINE.test(l))];
   const picked = [...new Set([...important.slice(0, max - 5), ...lines.slice(-5)])];
   return picked.slice(0, max).join("\n");
 }
@@ -169,7 +207,7 @@ export function describeProblem(label: string, atStep: CheckOutcome, before: Che
 export async function askForChecks(client: AiClient, ctx: StepContext, problems: string[]): Promise<GeneratedAnswer> {
   const result = await client.generate({
     role: "lessons",
-    system: CHECKS_SYSTEM,
+    system: checksSystem(ctx.language),
     prompt: checksPrompt(ctx, problems),
     schema: generatedAnswer,
   });
