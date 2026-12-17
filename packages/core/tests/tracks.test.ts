@@ -171,6 +171,22 @@ describe("Python contracts (#129)", () => {
   });
 });
 
+describe("SQLAlchemy contracts (#131)", () => {
+  it("reads the mapped classes' tables and columns", () => {
+    const sources = new Map([
+      [
+        "links/models.py",
+        'class Base(DeclarativeBase):\n    pass\n\n\nclass Link(Base):\n    __tablename__ = "links"\n\n    id: Mapped[int] = mapped_column(primary_key=True)\n    slug: Mapped[str] = mapped_column(String(32), unique=True)\n    title: Mapped[str | None]\n    clicks: Mapped[list["Click"]] = relationship(back_populates="link")\n\n\nclass Click(Base):\n    __tablename__ = "clicks"\n    link_id: Mapped[int] = mapped_column("link", ForeignKey("links.id"))\n    at = Column(DateTime)\n\n    def __repr__(self):\n        return "click"\n',
+      ],
+    ]);
+    const split = { files: { "links/models.py": "database" as const }, leftovers: [], contracts: [] };
+    expect(extractContracts(sources, split).map((c) => c.contract)).toEqual([
+      { kind: "db-table", name: "links", columns: ["id", "slug", "title"] },
+      { kind: "db-table", name: "clicks", columns: ["link", "at"] },
+    ]);
+  });
+});
+
 describe("Django contracts (#130)", () => {
   it("reads the urls' routes and the models' tables as Django names them", () => {
     const sources = new Map([

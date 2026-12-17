@@ -55,7 +55,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        project: [fastapi-notes, django-library]
+        project: [fastapi-notes, django-library, flask-links]
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -71,6 +71,9 @@ jobs:
       - name: Migrations match the models
         if: matrix.project == 'django-library'
         run: python manage.py makemigrations --check --dry-run
+      - name: Migrations match the models
+        if: matrix.project == 'flask-links'
+        run: alembic upgrade head && alembic check
 
   rust:
     name: Rust (${{ matrix.os }})

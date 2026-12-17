@@ -22,8 +22,9 @@ const DEV_REQUIREMENTS: [&str; 6] = [
 
 /// The build of a step (#127): every source module compiles and imports (no `.pyc` written), so
 /// a syntax error or an import of something not written yet fails like a TypeScript error. Tests,
-/// `conftest.py`, `setup.py` and `__main__.py` aren't imported.
-pub const BUILD: &str = "python -c \"import importlib,pathlib,sys;sys.dont_write_bytecode=True;sys.path.insert(0,'.');skip={'.venv','venv','tests','test','node_modules','build','dist'};files=[p for p in pathlib.Path('.').rglob('*.py') if not skip&set(p.parts) and not p.parts[0].startswith('.') and p.name not in('setup.py','conftest.py','__main__.py') and not p.name.startswith('test_') and not p.name.endswith('_test.py')];[compile(p.read_bytes(),str(p),'exec') for p in files];[importlib.import_module('.'.join(p.with_suffix('').parts).removesuffix('.__init__')) for p in files if p.parts!=('__init__.py',)]\"";
+/// `conftest.py`, `setup.py` and `__main__.py` aren't imported, nor Alembic's `env.py` and
+/// migrations (#131: they only run inside Alembic; the folder with `script.py.mako` holds them).
+pub const BUILD: &str = "python -c \"import importlib,pathlib,sys;sys.dont_write_bytecode=True;sys.path.insert(0,'.');skip={'.venv','venv','tests','test','node_modules','build','dist'};files=[p for p in pathlib.Path('.').rglob('*.py') if not skip&set(p.parts) and not p.parts[0].startswith('.') and p.name not in('setup.py','conftest.py','__main__.py') and not p.name.startswith('test_') and not p.name.endswith('_test.py')];[compile(p.read_bytes(),str(p),'exec') for p in files];[importlib.import_module('.'.join(p.with_suffix('').parts).removesuffix('.__init__')) for p in files if p.parts!=('__init__.py',) and not any((d/'script.py.mako').exists() for d in(p.parent,p.parent.parent))]\"";
 
 fn join(root: &str, name: &str) -> String {
     if root == "." {
@@ -314,22 +315,32 @@ fn python_run(walked: &Walk, root: &str) -> Option<String> {
             "python -c \"import os,runpy,sys;sys.argv=['manage.py','migrate','--noinput','-v','0'];runpy.run_path('manage.py',run_name='__main__');sys.argv=['manage.py','runserver','--noreload',{HOST}+':'+str({PORT})];runpy.run_path('manage.py',run_name='__main__')\""
         ));
     }
+    // An Alembic project (#131): a fresh SQLite file has no tables, so the migrations run first.
+    let migrate = if walked.has(&format!("{prefix}alembic.ini")) {
+        "__import__('alembic.config').config.main(argv=['upgrade','head']);"
+    } else {
+        ""
+    };
+    let texts: Vec<_> = sources
+        .iter()
+        .filter_map(|path| Some((*path, read(walked, &format!("{prefix}{path}"))?)))
+        .collect();
     // `app = FastAPI(` / `app = Flask(__name__)` at the top of a module.
     for (class, server) in [("FastAPI", "uvicorn"), ("Flask", "flask")] {
-        for path in &sources {
-            let Some(text) = read(walked, &format!("{prefix}{path}")) else {
-                continue;
-            };
-            // Or `app = create_app()`, with `def create_app() -> FastAPI:` in the module.
-            let mut makers = vec![class.to_string()];
-            makers.extend(text.lines().filter_map(|line| {
+        // Or `app = create_app()`, with `def create_app() -> Flask:` in any module (a factory in
+        // the package, the app in `wsgi.py`).
+        let mut makers = vec![class.to_string()];
+        makers.extend(texts.iter().flat_map(|(_, text)| {
+            text.lines().filter_map(|line| {
                 let rest = line.strip_prefix("def ")?;
                 let (name, _) = rest.split_once('(')?;
                 rest.trim_end()
                     .trim_end_matches(':')
                     .ends_with(&format!("-> {class}"))
                     .then(|| name.trim().to_string())
-            }));
+            })
+        }));
+        for (path, text) in &texts {
             let Some(var) = text.lines().find_map(|line| {
                 let (name, value) = line.split_once('=')?;
                 let name = name.trim();
@@ -348,10 +359,10 @@ fn python_run(walked: &Walk, root: &str) -> Option<String> {
                 .replace('/', ".");
             return Some(match server {
                 "uvicorn" => format!(
-                    "python -c \"import os,uvicorn;uvicorn.run('{module}:{var}',host={HOST},port={PORT})\""
+                    "python -c \"import os,uvicorn;{migrate}uvicorn.run('{module}:{var}',host={HOST},port={PORT})\""
                 ),
                 _ => format!(
-                    "python -c \"import importlib,os;importlib.import_module('{module}').{var}.run(host={HOST},port={PORT})\""
+                    "python -c \"import importlib,os;{migrate}importlib.import_module('{module}').{var}.run(host={HOST},port={PORT})\""
                 ),
             });
         }

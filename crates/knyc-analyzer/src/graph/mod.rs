@@ -148,7 +148,14 @@ pub fn from_walk(walked: &Walk) -> anyhow::Result<Graph> {
             Lang::TypeScript | Lang::Tsx | Lang::JavaScript => {
                 schema::ts_tables(&source, &file.path)
             }
-            Lang::Python => schema::django_tables(&source, &file.path),
+            Lang::Python => {
+                let django = schema::django_tables(&source, &file.path);
+                if django.is_empty() {
+                    schema::sqlalchemy_tables(&source, &file.path)
+                } else {
+                    django
+                }
+            }
             _ => tables,
         };
         let imports = if lang == Lang::Python {
@@ -522,7 +529,10 @@ fn database_edges(
             !f.test
                 && !f.tables.is_empty()
                 && f.tables.values().all(String::is_empty)
-                && (f.language == "sql" || f.path.to_lowercase().contains("migration"))
+                && (f.language == "sql"
+                    || f.path.to_lowercase().contains("migration")
+                    // Alembic (#131): alembic/versions/0001_links.py.
+                    || f.path.split('/').any(|d| d == "versions"))
         })
         .collect();
     migrations.sort_by(|a, b| a.path.cmp(&b.path));

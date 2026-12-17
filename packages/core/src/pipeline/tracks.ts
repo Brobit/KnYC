@@ -141,6 +141,25 @@ function djangoTables(path: string, code: string): { name: string; columns: stri
   }));
 }
 
+/** SQLAlchemy's mapped classes (#131): `__tablename__` and one `Mapped[...]` attribute or Column() per column. */
+const PY_CLASS = /^class\s+(\w+)\s*\([^)]*\)\s*:[^\n]*\n((?:[ \t]+[^\n]*\n|[ \t]*\n)*)/gm;
+const SA_TABLENAME = /^\s+__tablename__\s*(?::[^=\n]*)?=\s*["'](\w+)["']/m;
+const SA_MAPPED = /^ {4}(\w+)\s*:\s*Mapped\[.*?\]\s*(?:=\s*([\w.]+)\(\s*(?:["'](\w+)["'])?[^\n]*)?$/gm;
+const SA_COLUMN = /^ {4}(\w+)\s*=\s*(?:sa\.|db\.)?Column\(\s*(?:["'](\w+)["'])?/gm;
+
+/** The tables a SQLAlchemy models module defines, with their columns. */
+function sqlalchemyTables(code: string): { name: string; columns: string[] }[] {
+  const tables: { name: string; columns: string[] }[] = [];
+  for (const m of `${code}\n`.matchAll(PY_CLASS)) {
+    const name = SA_TABLENAME.exec(m[2]!)?.[1];
+    if (!name) continue;
+    const mapped = [...m[2]!.matchAll(SA_MAPPED)].filter((c) => !c[2] || /(^|\.)mapped_column$/.test(c[2])).map((c) => c[3] ?? c[1]!);
+    const columns = [...m[2]!.matchAll(SA_COLUMN)].map((c) => c[2] ?? c[1]!);
+    tables.push({ name, columns: [...mapped, ...columns] });
+  }
+  return tables;
+}
+
 /** The routes a Python module declares, with its routers' prefixes (`APIRouter(prefix="/notes")`). */
 function pythonRoutes(code: string): { method: string; path: string }[] {
   const prefixes = new Map<string, string>();
@@ -175,7 +194,7 @@ export function extractContracts(sources: Map<string, string>, split: TrackSplit
     if (path.endsWith(".py")) {
       if (track === "backend") for (const route of pythonRoutes(code)) add(track, { kind: "http", ...route });
       if (track === "backend" && /(^|\/)urls\.py$/.test(path)) for (const m of code.matchAll(DJANGO_PATH)) add(track, { kind: "http", method: "ANY", path: `/${m[1]!}` });
-      if (track === "database") for (const table of djangoTables(path, code)) add(track, { kind: "db-table", ...table });
+      if (track === "database") for (const table of [...djangoTables(path, code), ...sqlalchemyTables(code)]) add(track, { kind: "db-table", ...table });
       for (const m of code.matchAll(PY_ENV)) add(track, { kind: "env", name: (m[1] ?? m[2] ?? m[3])! });
       continue;
     }
