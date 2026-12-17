@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
   buildOutDir,
+  dependenciesDir,
+  dockerImageFor,
+  missingToolchain,
   builds,
   compiledPath,
   checkCommand,
@@ -163,5 +166,27 @@ describe("step builds (#92)", () => {
       { root: "apps/web", command: "npx tsc --noEmit" },
     ]);
     expect(installs(packageCommands(scan))).toEqual([{ root: ".", command: "npm ci" }]);
+  });
+});
+
+describe("Python packages (#127)", () => {
+  it("install into .venv, and run in Python's image in Docker mode", () => {
+    expect(dependenciesDir('python -m venv .venv && pip install "fastapi==0.164.0"')).toBe(".venv");
+    expect(dependenciesDir("npm ci")).toBe("node_modules");
+    expect(dockerImageFor([{ id: "python", required: ">=3.12" }])).toBe("python:3.12-slim");
+    expect(dockerImageFor([{ id: "python", required: "^3.11" }])).toBe("python:3.11-slim");
+    expect(dockerImageFor([{ id: "python", required: "any" }])).toBe("python:3.12-slim");
+    expect(dockerImageFor([{ id: "node", required: "any" }])).toBe("node:22-slim");
+    expect(dockerImageFor([])).toBe("node:22-slim");
+  });
+
+  it("say clearly when Python or Node isn't installed", () => {
+    const python = 'python -m venv .venv && pip install "fastapi"';
+    expect(missingToolchain(python, "'python' is not recognized as an internal or external command,")).toMatch(/^Python isn't installed/);
+    expect(missingToolchain(python, "Python was not found; run without arguments to install from the Microsoft Store")).toMatch(/^Python isn't installed/);
+    expect(missingToolchain(python, "sh: 1: python: not found")).toMatch(/^Python isn't installed/);
+    expect(missingToolchain("npm ci", "sh: npm: command not found")).toMatch(/^npm isn't installed/);
+    expect(missingToolchain(python, "ERROR: No matching distribution found for fastapi==99")).toBeNull();
+    expect(missingToolchain("npm ci", "npm ERR! 404 Not Found - GET https://registry.npmjs.org/x")).toBeNull();
   });
 });

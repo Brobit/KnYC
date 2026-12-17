@@ -86,6 +86,10 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy, rustfmt
+      # knyc-sys's python_toolchain test installs fastapi-notes, which asks for Python 3.12 (#127).
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
       - uses: Swatinem/rust-cache@v2
       # tauri::generate_context! needs the built frontend (frontendDist) to exist.
       - uses: pnpm/action-setup@v4

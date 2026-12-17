@@ -80,7 +80,12 @@ impl RunningCommand {
         env: &BTreeMap<String, String>,
         callbacks: StreamCallbacks,
     ) -> anyhow::Result<Self> {
-        Self::start_command(shell(command), cwd, env, callbacks)
+        let mut cmd = shell(command);
+        // A Python package's venv first in PATH (#127): `uvicorn` is the project's.
+        if let Some(path) = crate::python::local_path(cwd) {
+            cmd.env("PATH", path);
+        }
+        Self::start_command(cmd, cwd, env, callbacks)
     }
 
     /// Starts `program` with `args` as they are (no shell): a server inside a container (#91).

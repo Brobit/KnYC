@@ -29,11 +29,19 @@ const WORK: &str = "/work";
 /// Folders the package search skips.
 const SKIP: [&str; 5] = ["node_modules", "dist", "build", "coverage", "target"];
 
-/// Package folders under `mount` (holding a package.json), relative to it; "" is the mount itself.
-fn packages(mount: &Path) -> Vec<PathBuf> {
-    fn walk(dir: &Path, rel: PathBuf, depth: usize, found: &mut Vec<PathBuf>) {
+/// Package folders under `mount`, relative to it ("" is the mount itself), with the folder their
+/// dependencies install into: `node_modules` for a package.json, `.venv` for a Python package
+/// (#127).
+fn packages(mount: &Path) -> Vec<(PathBuf, &'static str)> {
+    fn walk(dir: &Path, rel: PathBuf, depth: usize, found: &mut Vec<(PathBuf, &'static str)>) {
         if dir.join("package.json").is_file() {
-            found.push(rel.clone());
+            found.push((rel.clone(), "node_modules"));
+        }
+        if ["pyproject.toml", "requirements.txt"]
+            .iter()
+            .any(|f| dir.join(f).is_file())
+        {
+            found.push((rel.clone(), ".venv"));
         }
         if depth == 0 {
             return;
@@ -74,16 +82,23 @@ fn container_path(rel: &Path) -> String {
 fn modules_volumes(mount: &Path) -> Vec<ModulesVolume> {
     packages(mount)
         .into_iter()
-        .map(|rel| {
+        .map(|(rel, folder)| {
             // FNV-1a: a stable name for the same package of the same workspace.
-            let key = format!("{}\0{}", mount.display(), rel.display());
+            let mut key = format!("{}\0{}", mount.display(), rel.display());
+            if folder != "node_modules" {
+                key.push('\0');
+                key.push_str(folder);
+            }
             let hash = key.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
                 (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
             });
             ModulesVolume {
-                name: format!("knyc-modules-{hash:016x}"),
-                target: format!("{}/node_modules", container_path(&rel)),
-                host: mount.join(&rel).join("node_modules"),
+                name: format!(
+                    "knyc-{}-{hash:016x}",
+                    if folder == ".venv" { "venv" } else { "modules" }
+                ),
+                target: format!("{}/{folder}", container_path(&rel)),
+                host: mount.join(&rel).join(folder),
             }
         })
         .collect()
@@ -155,6 +170,13 @@ pub fn tidy(container: &Container) {
     }
 }
 
+/// Removes the workspace's dependency volumes (node_modules, .venv): a workspace that goes away.
+pub fn remove_volumes(container: &Container) {
+    for volume in modules_volumes(&canonical(&container.mount)) {
+        docker(&["volume", "rm", "-f", &volume.name]);
+    }
+}
+
 /// The user and group to run as, so the container's files stay the learner's (Unix only).
 #[cfg(unix)]
 fn user() -> Option<String> {
@@ -218,7 +240,14 @@ pub fn docker_args(
     for volume in modules_volumes(&mount) {
         args.extend(["-v".into(), format!("{}:{}", volume.name, volume.target)]);
     }
-    let quiet = [("CI", "true"), ("FORCE_COLOR", "0"), ("NO_COLOR", "1")];
+    // KNYC_HOST: a server in the container listens on every interface, or the published port
+    // can't reach it (a Python package's run command reads it, #127).
+    let quiet = [
+        ("CI", "true"),
+        ("FORCE_COLOR", "0"),
+        ("NO_COLOR", "1"),
+        ("KNYC_HOST", "0.0.0.0"),
+    ];
     for (key, value) in quiet
         .iter()
         .map(|(k, v)| (k.to_string(), v.to_string()))
@@ -229,12 +258,13 @@ pub fn docker_args(
     for (host, inner) in publish {
         args.extend(["-p".into(), format!("127.0.0.1:{host}:{inner}")]);
     }
-    args.extend([
-        container.image.clone(),
-        "sh".into(),
-        "-c".into(),
-        command.into(),
-    ]);
+    // A Python package's venv first in PATH (#127), as on the machine.
+    let command = if crate::python::is_package(&here) {
+        format!("{}{command}", crate::python::CONTAINER_PATH)
+    } else {
+        command.to_string()
+    };
+    args.extend([container.image.clone(), "sh".into(), "-c".into(), command]);
     Ok(args)
 }
 

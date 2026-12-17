@@ -31,8 +31,6 @@ export function workspaceFiles(fs: WorkspaceFs): WorkspaceFiles {
   };
 }
 
-/** The image checks run in, in Docker mode (#91, settings.runChecksIn). */
-export const DOCKER_NODE_IMAGE = "node:22-slim";
 
 /** `dockerImage`: Docker mode, the command runs in that image with the workspace mounted. */
 export const tauriCheckRun =

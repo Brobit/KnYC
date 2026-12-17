@@ -157,7 +157,11 @@ pub fn run(spec: &RunSpec) -> anyhow::Result<RunResult> {
         crate::container::tidy(container);
         return result.expect("at least one attempt");
     }
-    execute(shell(&spec.command), spec, false)
+    let mut command = shell(&spec.command);
+    if let Some(path) = crate::python::local_path(&spec.cwd) {
+        command.env("PATH", path);
+    }
+    execute(command, spec, false)
 }
 
 /// Runs `program` with `args` as they are, without a shell: for arguments a shell would mangle

@@ -35,6 +35,7 @@ import {
   withHintUsed,
   withReveal,
   installedInContainer,
+  dockerImageFor,
   workspaceStepChecks,
   writeProgress,
   type Check,
@@ -52,7 +53,7 @@ import {
 import { useOptionalJobs } from "@/jobs/jobs-context";
 import { useSettings } from "@/lib/settings";
 import { useWorkspace } from "@/workspace/workspace-context";
-import { checkRunFor, DOCKER_NODE_IMAGE, dockerCheckFor, httpCheckFor, uiCheckFor, readForAiFor, snapshotFor, workspaceFiles, type ReadForAi, type RunCheckCommand, type TakeSnapshot } from "./learn-backend";
+import { checkRunFor, dockerCheckFor, httpCheckFor, uiCheckFor, readForAiFor, snapshotFor, workspaceFiles, type ReadForAi, type RunCheckCommand, type TakeSnapshot } from "./learn-backend";
 
 /** Time on a step is added in these ticks. */
 const TIME_TICK_MS = 60_000;
@@ -130,13 +131,15 @@ export function LearningProvider({
   const { fs, folder, createFolder } = useWorkspace();
   const jobs = useOptionalJobs();
   const files = useMemo(() => workspaceFiles(fs), [fs]);
-  // Docker mode (#91): checks run in a Node container with the workspace mounted.
-  const { settings } = useSettings();
-  const dockerImage = settings.runChecksIn === "docker" ? DOCKER_NODE_IMAGE : undefined;
-  const run = useMemo(() => runCheck ?? checkRunFor(fs, dockerImage), [runCheck, fs, dockerImage]);
   const readForAi = useMemo(() => givenReadForAi ?? readForAiFor(fs), [givenReadForAi, fs]);
   const snapshot = useMemo(() => givenSnapshot ?? snapshotFor(), [givenSnapshot]);
   const [learning, setLearning] = useState<Learning | null>(null);
+  // Docker mode (#91): checks run in a container with the workspace mounted, Node's or Python's
+  // image (#127).
+  const { settings } = useSettings();
+  const toolchains = learning?.project.toolchains;
+  const dockerImage = useMemo(() => (settings.runChecksIn === "docker" ? dockerImageFor(toolchains ?? []) : undefined), [settings.runChecksIn, toolchains]);
+  const run = useMemo(() => runCheck ?? checkRunFor(fs, dockerImage), [runCheck, fs, dockerImage]);
   const [checks, setChecks] = useState<Check[]>([]);
   const [results, setResults] = useState<Map<string, CheckRun>>(new Map());
   const [running, setRunning] = useState<Set<string>>(new Set());

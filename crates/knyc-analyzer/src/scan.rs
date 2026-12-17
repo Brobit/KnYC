@@ -36,7 +36,7 @@ pub struct Language {
     pub loc: usize,
 }
 
-/// One `package.json` (several in a monorepo).
+/// One `package.json` (several in a monorepo), or a Python package (#127).
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Package {
@@ -52,6 +52,11 @@ pub struct Package {
     pub dev_dependencies: BTreeMap<String, String>,
     /// The root of an npm / yarn / pnpm workspace: one install here covers every package (#87).
     pub workspaces: bool,
+    /// "javascript" (a package.json) or "python" (a pyproject.toml / requirements.txt, #127).
+    pub language: &'static str,
+    /// Python (#127): `requires-python` (">=3.12"), for the toolchain and Docker mode's image.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub python_requires: Option<String>,
 }
 
 #[derive(Debug, Serialize, PartialEq)]
@@ -104,7 +109,9 @@ pub struct ScanOptions {
 
 pub fn scan(root: &Path, options: ScanOptions) -> anyhow::Result<Scan> {
     let walked = walk(root)?;
-    let packages = read_packages(&walked)?;
+    let mut packages = read_packages(&walked)?;
+    packages.extend(crate::pyproject::read_python_packages(&walked));
+    packages.sort_by(|a, b| a.root.cmp(&b.root));
     let mut toolchains = required_toolchains(&walked, &packages);
     if options.detect_toolchains {
         for toolchain in &mut toolchains {
@@ -118,7 +125,13 @@ pub fn scan(root: &Path, options: ScanOptions) -> anyhow::Result<Scan> {
         languages: languages(&walked),
         frameworks: frameworks(&walked, &packages),
         test_runners: test_runners(&walked, &packages),
-        commands: packages.iter().map(|p| commands(&walked, p)).collect(),
+        commands: packages
+            .iter()
+            .map(|p| match p.language {
+                "python" => crate::pyproject::python_commands(&walked, p),
+                _ => commands(&walked, p),
+            })
+            .collect(),
         deployment: deployment_files(&walked),
         database: database_files(&walked, &packages),
         toolchains,
@@ -225,6 +238,8 @@ fn read_packages(walked: &Walk) -> anyhow::Result<Vec<Package>> {
             workspaces: json["workspaces"].is_array()
                 || json["workspaces"].is_object()
                 || in_root("pnpm-workspace.yaml"),
+            language: "javascript",
+            python_requires: None,
             root,
         });
     }
@@ -366,9 +381,15 @@ fn test_runners(walked: &Walk, packages: &[Package]) -> Vec<TestRunner> {
     let any = |pred: &dyn Fn(&str) -> bool| walked.files.iter().any(|f| pred(&f.path));
     if any(&|p| file_name(p).starts_with("test_") && p.ends_with(".py") || p.ends_with("_test.py"))
     {
+        // In the Python package that holds them (#127): pytest runs from there.
+        let python: Vec<_> = packages.iter().filter(|p| p.language == "python").collect();
+        let root = match python.as_slice() {
+            [only] => only.root.clone(),
+            _ => ".".into(),
+        };
         runners.push(TestRunner {
             runner: "pytest",
-            root: ".".into(),
+            root,
         });
     }
     if any(&|p| p.ends_with("_test.go")) {
@@ -506,7 +527,7 @@ fn database_files(walked: &Walk, packages: &[Package]) -> Vec<FileRef> {
 
 fn required_toolchains(walked: &Walk, packages: &[Package]) -> Vec<Toolchain> {
     let mut toolchains = Vec::new();
-    if !packages.is_empty() {
+    if packages.iter().any(|p| p.language == "javascript") {
         let required = packages
             .iter()
             .find_map(|p| p.node_engine.clone())
@@ -533,9 +554,13 @@ fn required_toolchains(walked: &Walk, packages: &[Package]) -> Vec<Toolchain> {
         }),
     ] {
         if has(pred) {
+            let required = match id {
+                "python" => packages.iter().find_map(|p| p.python_requires.clone()),
+                _ => None,
+            };
             toolchains.push(Toolchain {
                 id,
-                required: "any".into(),
+                required: required.unwrap_or_else(|| "any".into()),
                 found: None,
             });
         }
@@ -743,6 +768,40 @@ mod tests {
         assert_eq!(s.languages[0].id, "python");
         assert!(s.test_runners.iter().any(|t| t.runner == "pytest"));
         assert!(s.toolchains.iter().any(|t| t.id == "go"));
+    }
+
+    #[test]
+    fn python_packages_install_into_a_venv() {
+        let dir = tempfile::tempdir().unwrap();
+        write(dir.path(), "api/requirements.txt", "Flask==3.1\n");
+        write(dir.path(), "api/requirements-dev.txt", "pytest\n");
+        write(
+            dir.path(),
+            "api/server/__init__.py",
+            "from flask import Flask\n\napp = Flask(__name__)\n",
+        );
+        write(dir.path(), "api/tests/test_app.py", "def test_x(): pass\n");
+        let s = scan_dir(dir.path());
+        let package = &s.packages[0];
+        assert_eq!((package.root.as_str(), package.language), ("api", "python"));
+        assert!(package.dependencies.contains_key("flask"));
+        assert!(package.dev_dependencies.contains_key("pytest"));
+        let commands = &s.commands[0];
+        assert_eq!(
+            commands.install.as_deref(),
+            Some("python -m venv .venv && pip install -r requirements.txt -r requirements-dev.txt")
+        );
+        assert_eq!(commands.test.as_deref(), Some("python -m pytest"));
+        assert!(
+            commands
+                .run
+                .as_deref()
+                .unwrap()
+                .contains("import_module('server').app.run(")
+        );
+        assert_eq!(s.test_runners[0].root, "api");
+        // No Node toolchain for a Python-only project.
+        assert!(!s.toolchains.iter().any(|t| t.id == "node"));
     }
 
     #[test]
