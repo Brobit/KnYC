@@ -6,11 +6,15 @@ import {
   checkLanguageOf,
   checksPrompt,
   dockerImageFor,
+  extractContracts,
   fragileCheck,
   goCheckFile,
+  profileFor,
+  profileForTrack,
   prepareGoCheck,
   sliceSource,
   suiteCommand,
+  trackOf,
   type Graph,
   type GraphFile,
   type StepContext,
@@ -160,5 +164,49 @@ func TestCreate(t *testing.T) {
     expect(auditCheck("func TestX(t *testing.T) {\n\tif f == nil {\n\t\tt.Fatal(\"missing\")\n\t}\n}\n").kind).toBe("trivial");
     expect(fragileCheck('go http.ListenAndServe(":8080", h)', "go")).toHaveLength(1);
     expect(fragileCheck("srv := httptest.NewServer(h)", "go")).toEqual([]);
+  });
+});
+
+describe("Go profiles (#133)", () => {
+  it("knows net/http and Gin projects: their files, their server and how to check them", () => {
+    const nethttp = profileFor(["go-net-http 1.26"]);
+    const gin = profileForTrack(["gin 1.12.0"], "backend");
+    expect(nethttp).toMatchObject({ id: "go-net-http", label: "Go net/http", kind: "backend", run: { portEnv: "PORT", readyPaths: ["/health", "/"], port: 8080 } });
+    expect(gin).toMatchObject({ id: "gin", label: "Gin", kind: "backend", run: { portEnv: "PORT", port: 8080 } });
+    expect(nethttp.check.hints.join(" ")).toContain("httptest");
+    expect(gin.check.hints.join(" ")).toContain("gin.TestMode");
+    expect(gin.lessonHints.join(" ")).toContain("ShouldBindJSON");
+    const paths = ["go.mod", "go.sum", "main.go", "internal/api/router.go", "migrations/0001_init.sql", "Dockerfile"];
+    expect(Object.fromEntries(paths.map((p) => [p, trackOf(gin, p)]))).toEqual({
+      "go.mod": "setup",
+      "go.sum": "setup",
+      "main.go": "backend",
+      "internal/api/router.go": "backend",
+      "migrations/0001_init.sql": "database",
+      Dockerfile: "deployment",
+    });
+  });
+
+  it("reads the routes of a ServeMux and of Gin groups, and the environment variables", () => {
+    const sources = new Map([
+      ["internal/api/server.go", 'mux.HandleFunc("GET /notes/{id}", h.get)\nmux.Handle("/static/", files)\nmux.HandleFunc("POST example.com/notes", h.create)\n'],
+      [
+        "internal/api/router.go",
+        'r.GET("/health", health)\napi := r.Group("/api")\nproducts := api.Group("/products/")\nproducts.GET("", h.list)\nproducts.POST("/:id/stock", h.stock)\napi.Any("/ping", h.ping)\n',
+      ],
+      ["internal/config/config.go", 'port := os.Getenv("PORT")\nkey, ok := os.LookupEnv("SHOP_KEY")\n'],
+    ]);
+    const split = { files: Object.fromEntries([...sources.keys()].map((p) => [p, "backend" as const])), leftovers: [], contracts: [] };
+    expect(extractContracts(sources, split).map((c) => c.contract)).toEqual([
+      { kind: "http", method: "GET", path: "/notes/{id}" },
+      { kind: "http", method: "ANY", path: "/static/" },
+      { kind: "http", method: "POST", path: "/notes" },
+      { kind: "http", method: "GET", path: "/health" },
+      { kind: "http", method: "GET", path: "/api/products" },
+      { kind: "http", method: "POST", path: "/api/products/:id/stock" },
+      { kind: "http", method: "ANY", path: "/api/ping" },
+      { kind: "env", name: "PORT" },
+      { kind: "env", name: "SHOP_KEY" },
+    ]);
   });
 });

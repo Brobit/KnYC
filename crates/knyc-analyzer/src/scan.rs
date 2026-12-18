@@ -358,14 +358,19 @@ fn frameworks(walked: &Walk, packages: &[Package]) -> Vec<Framework> {
         let name = file_name(&file.path);
         let root = parent(&file.path);
         if name == "go.mod" {
-            let profile_id = if text(&file.path).contains("github.com/gin-gonic/gin") {
-                "gin"
-            } else {
-                "go-net-http"
+            // The version is Gin's require (#133: "v1.12.0" → "1.12.0"), else the go line's.
+            let package = packages
+                .iter()
+                .find(|p| p.language == "go" && p.root == root);
+            let gin = package.and_then(|p| p.dependencies.get("github.com/gin-gonic/gin"));
+            let (profile_id, version) = match gin {
+                Some(v) => ("gin", Some(v.trim_start_matches('v').to_string())),
+                None if text(&file.path).contains("github.com/gin-gonic/gin") => ("gin", None),
+                None => ("go-net-http", package.and_then(|p| p.go_version.clone())),
             };
             found.push(Framework {
                 profile_id,
-                version: None,
+                version,
                 root,
             });
         } else if name.ends_with(".csproj") && text(&file.path).contains("microsoft.net.sdk.web") {
@@ -792,6 +797,7 @@ mod tests {
         let s = scan_dir(dir.path());
         let ids: Vec<_> = s.frameworks.iter().map(|f| f.profile_id).collect();
         assert_eq!(ids, vec!["fastapi", "gin"]);
+        assert_eq!(s.frameworks[1].version.as_deref(), Some("1.10.0"));
         assert_eq!(s.languages[0].id, "python");
         assert!(s.test_runners.iter().any(|t| t.runner == "pytest"));
         assert!(s.toolchains.iter().any(|t| t.id == "go"));
