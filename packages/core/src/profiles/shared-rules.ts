@@ -35,3 +35,9 @@ export const PYTHON_DATABASE_RULES: TrackRule[] = [
   { glob: "alembic.ini", track: "database" },
   { glob: "**/alembic/**", track: "database" },
 ];
+
+/** Go modules' setup files (#133): the module, its checksums, tool and lint config. */
+export const GO_SETUP_RULES: TrackRule[] = [
+  { glob: "{go.mod,go.sum,go.work,go.work.sum,tools.go}", track: "setup" },
+  { glob: "{.golangci.yml,.golangci.yaml,.golangci.toml,Makefile,.gitignore,.editorconfig,.env.example}", track: "setup" },
+];

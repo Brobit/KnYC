@@ -422,7 +422,10 @@ pub(crate) fn serve<T>(
         {
             break Some(port);
         }
-        if !busy
+        // In Docker mode only our port is published: the original's port on this machine is
+        // another program's (#133: a gateway on 8080 answered for a Go server still compiling).
+        if container.is_none()
+            && !busy
             && server.port != port
             && request(
                 server.port,

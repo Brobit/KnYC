@@ -173,6 +173,28 @@ function pythonRoutes(code: string): { method: string; path: string }[] {
   return routes;
 }
 
+/** Go's ServeMux (#133): `mux.HandleFunc("GET /notes/{id}", …)`, the method optional. */
+const GO_MUX_ROUTE = /\.Handle(?:Func)?\(\s*"(?:(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS|CONNECT|TRACE)\s+)?[^"\s/]*(\/[^"]*)"/g;
+/** Gin's `api := r.Group("/api")` and `api.GET("/products/:id", …)`. */
+const GIN_GROUP = /^\s*(\w+)\s*:?=\s*(\w+)\.Group\(\s*"([^"]*)"/gm;
+const GIN_ROUTE = /\b(\w+)\.(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS|Any)\(\s*"([^"]*)"/g;
+const GO_ENV = /\bos\.(?:Getenv|LookupEnv)\(\s*"([A-Z][A-Z0-9_]*)"/g;
+
+/** The routes a Go file declares, with the prefixes of its Gin groups (nested ones too). */
+function goRoutes(code: string): { method: string; path: string }[] {
+  const groups = new Map<string, { parent: string; prefix: string }>();
+  for (const m of code.matchAll(GIN_GROUP)) groups.set(m[1]!, { parent: m[2]!, prefix: m[3]! });
+  const prefixOf = (name: string, seen = new Set<string>()): string => {
+    const group = groups.get(name);
+    if (!group || seen.has(name)) return "";
+    seen.add(name);
+    return `${prefixOf(group.parent, seen)}${group.prefix}`.replace(/\/+$/, "");
+  };
+  const routes = [...code.matchAll(GO_MUX_ROUTE)].map((m) => ({ method: m[1] ?? "ANY", path: m[2]! }));
+  for (const m of code.matchAll(GIN_ROUTE)) routes.push({ method: m[2] === "Any" ? "ANY" : m[2]!, path: `${prefixOf(m[1]!)}${m[3]!}` || "/" });
+  return routes;
+}
+
 const ENV_VAR = /\bprocess\.env(?:\.([A-Z][A-Z0-9_]*)|\[\s*['"]([A-Z][A-Z0-9_]*)['"]\s*\])|\bimport\.meta\.env\.([A-Z][A-Z0-9_]*)/g;
 const PRISMA_MODEL = /^\s*model\s+(\w+)\s*\{([\s\S]*?)^\s*\}/gm;
 const SQL_TABLE = /create\s+table\s+(?:if\s+not\s+exists\s+)?["`]?(\w+)["`]?\s*\(([\s\S]*?)\);/gi;
@@ -196,6 +218,11 @@ export function extractContracts(sources: Map<string, string>, split: TrackSplit
       if (track === "backend" && /(^|\/)urls\.py$/.test(path)) for (const m of code.matchAll(DJANGO_PATH)) add(track, { kind: "http", method: "ANY", path: `/${m[1]!}` });
       if (track === "database") for (const table of [...djangoTables(path, code), ...sqlalchemyTables(code)]) add(track, { kind: "db-table", ...table });
       for (const m of code.matchAll(PY_ENV)) add(track, { kind: "env", name: (m[1] ?? m[2] ?? m[3])! });
+      continue;
+    }
+    if (path.endsWith(".go")) {
+      if (track === "backend") for (const route of goRoutes(code)) add(track, { kind: "http", ...route });
+      for (const m of code.matchAll(GO_ENV)) add(track, { kind: "env", name: m[1]! });
       continue;
     }
     if (track === "backend") for (const m of code.matchAll(HTTP_ROUTE)) add(track, { kind: "http", method: m[1]!.toUpperCase() === "ALL" ? "ANY" : m[1]!.toUpperCase(), path: m[3]! });
