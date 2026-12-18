@@ -8,6 +8,7 @@ import type { AiClient } from "../ai/client.ts";
 import type { Host } from "../host/host.ts";
 import type { HintLevel, Lesson } from "../schemas/lesson.ts";
 import type { Progress, StepProgress } from "../schemas/progress.ts";
+import { fenceOf } from "../pipeline/language.ts";
 import { stepContext, type LessonInput } from "./lesson.ts";
 
 export const HINT_SYSTEM = `You are the teacher in KnYC, an app where developers learn a real codebase by rebuilding it one step at a time until the step's checks pass.
@@ -38,7 +39,7 @@ export interface HintInput extends LessonInput {
 
 export function hintPrompt(input: HintInput): string {
   const files = [...input.learnerFiles]
-    .map(([path, code]) => (code === null ? `## ${path}\n(not written yet)` : `## ${path}\n\`\`\`\n${code.length > MAX_FILE ? `${code.slice(0, MAX_FILE)}\n… (cut)` : code}\n\`\`\``))
+    .map(([path, code]) => (code === null ? `## ${path}\n(not written yet)` : `## ${path}\n\`\`\`${fenceOf(path)}\n${code.length > MAX_FILE ? `${code.slice(0, MAX_FILE)}\n… (cut)` : code}\n\`\`\``))
     .join("\n\n");
   return `${stepContext(input)}
 

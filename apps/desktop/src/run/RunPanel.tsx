@@ -12,7 +12,7 @@ import { cn } from "@/lib/utils";
 import { useShowPanel } from "@/workspace/panel-context";
 import { useWorkspace } from "@/workspace/workspace-context";
 import { OutputView } from "./OutputView";
-import { runBackend, type PackageCommands, type ProjectCommand, type RunBackend } from "./run-backend";
+import { runBackend, shortCommand, type PackageCommands, type ProjectCommand, type RunBackend } from "./run-backend";
 
 /** Kept output per run; beyond this the oldest output goes (dev servers print forever). */
 const MAX_OUTPUT_CHARS = 2_000_000;
@@ -64,6 +64,9 @@ export function formatDuration(ms: number) {
   return `${Math.floor(seconds / 60)} min ${Math.round(seconds % 60)} s`;
 }
 
+/** The files commands come from (#136): Node's package.json, Python's, Go's and .NET's project files. */
+const PROJECT_FILE = /(^|\/)(package\.json|pyproject\.toml|setup\.py|requirements[^/]*\.txt|go\.mod|[^/]+\.(csproj|sln|slnx))$/;
+
 export function RunPanel({ empty, backend = runBackend }: { empty: ReactNode; backend?: RunBackend }) {
   const { t } = useTranslation();
   const { folder, fs } = useWorkspace();
@@ -92,7 +95,7 @@ export function RunPanel({ empty, backend = runBackend }: { empty: ReactNode; ba
     setSelected(null);
     if (!folder) return;
     load();
-    const unlisten = fs.onChange((paths) => paths.some((p) => p === "package.json" || p.endsWith("/package.json")) && load());
+    const unlisten = fs.onChange((paths) => paths.some((p) => PROJECT_FILE.test(p)) && load());
     return () => void unlisten.then((stop) => stop());
   }, [folder, fs, load]);
 
@@ -211,7 +214,9 @@ export function RunPanel({ empty, backend = runBackend }: { empty: ReactNode; ba
 
       <div className="flex min-w-0 flex-1 flex-col bg-surface-editor">
         <div className="flex h-7 shrink-0 items-center gap-2 border-b border-border px-3 text-[11px]">
-          <span className="min-w-0 flex-1 truncate font-mono text-text-secondary">{selectedCommand?.command ?? t("run.pick")}</span>
+          <span className="min-w-0 flex-1 truncate font-mono text-text-secondary" title={selectedCommand?.command}>
+            {selectedCommand ? shortCommand(selectedCommand.command) : t("run.pick")}
+          </span>
           {selectedRecord && <StatusText record={selectedRecord} />}
         </div>
         <div className="relative min-h-0 flex-1">
@@ -261,7 +266,7 @@ function CommandRow({ command, record, selected, onSelect, onStart, onStop }: Co
       <span className="flex min-w-0 flex-1 flex-col">
         <span className="truncate text-xs text-text-primary">{label}</span>
         <span className="truncate font-mono text-[11px] text-text-muted" title={command.command}>
-          {command.command}
+          {shortCommand(command.command)}
         </span>
       </span>
       {StatusIcon && (

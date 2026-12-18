@@ -5,7 +5,7 @@ import { defaultSettings } from "@knyc/core/schemas";
 import { CommandRegistry, CommandsProvider } from "@/commands/commands";
 import { createFakeWorkspaceFs } from "@/lib/fake-workspace-fs";
 import { SettingsProvider } from "@/lib/settings";
-import { createFakeRunBackend, type RunBackend } from "@/run/run-backend";
+import { createFakeRunBackend, shortCommand, type RunBackend } from "@/run/run-backend";
 import { useWorkspace, WorkspaceProvider } from "@/workspace/workspace-context";
 
 // xterm.js needs a canvas: the stub shows the run's output as text and follows it like the real view.
@@ -88,6 +88,30 @@ describe("RunPanel", () => {
       await fs.write("package.json", '{"scripts":{}}');
     });
     await waitFor(() => expect(commands).toHaveBeenCalledTimes(2));
+  });
+
+  it("finds them again when a Python, Go or .NET project file changes, but not for code (#136)", async () => {
+    const backend = createFakeRunBackend(20);
+    const commands = vi.spyOn(backend, "commands");
+    const { fs } = await renderPanel(backend);
+    let calls = 1;
+    for (const file of ["pyproject.toml", "go.mod", "Notes.Api.csproj", "AspnetNotes.slnx"]) {
+      await act(async () => {
+        await fs.write(file, "x");
+      });
+      calls += 1;
+      await waitFor(() => expect(commands).toHaveBeenCalledTimes(calls));
+    }
+    await act(async () => {
+      await fs.write("main.go", "package main");
+    });
+    expect(commands).toHaveBeenCalledTimes(calls);
+  });
+
+  it("shows KnYC's inline Python programs short, the full command on hover (#136)", () => {
+    expect(shortCommand('python -c "import importlib;print(1)"')).toBe("python -c …");
+    expect(shortCommand("python -m pytest")).toBe("python -m pytest");
+    expect(shortCommand("dotnet test AspnetNotes.slnx")).toBe("dotnet test AspnetNotes.slnx");
   });
 });
 

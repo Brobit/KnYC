@@ -2,6 +2,8 @@ import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { Explorer } from "@/explorer/Explorer";
+import { fileIcon } from "@/explorer/file-icons";
+import { File, FileCode, FileCog } from "lucide-react";
 import { foldersToReload, movedPath, nameProblem, pruneChildren, sortEntries, visibleRows, type TreeNode } from "@/explorer/tree";
 import { createFakeWorkspaceFs } from "@/lib/fake-workspace-fs";
 import { WorkspaceFsError } from "@/lib/workspace-fs";
@@ -175,5 +177,15 @@ describe("Explorer", () => {
       await fs.delete("README.md");
     });
     await waitFor(() => expect(paths()).toEqual(["src", "src/lib", "src/app.ts", "src/routes.ts"]));
+  });
+});
+
+describe("file icons (#136)", () => {
+  it("shows Python, Go and C# as code and their project files as configuration", () => {
+    const icon = (name: string) => fileIcon({ kind: "file" }, name);
+    expect(["app.py", "main.go", "Program.cs"].map(icon)).toEqual([FileCode, FileCode, FileCode]);
+    const config = ["go.mod", "go.sum", "pyproject.toml", "requirements-dev.txt", "Notes.Api.csproj", "AspnetNotes.slnx", "Directory.Build.props", "global.json"];
+    expect(config.map(icon)).toEqual(config.map(() => FileCog));
+    expect(icon("notes.db")).toBe(File);
   });
 });

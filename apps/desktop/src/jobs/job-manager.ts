@@ -16,6 +16,8 @@ import {
   loadAnalysis,
   loadStepChecks,
   profileFor,
+  profileForTrack,
+  toolchainOf,
   projectDocument,
   referenceFiles,
   stepChanges,
@@ -247,8 +249,11 @@ export class JobManager {
       roles,
       cache: new FileCache(this.deps.host, analysisPaths(job.cacheDir).aiCache),
     });
-    const profile = profileFor(scan.frameworks.map((f) => f.profileId));
-    return { client, roles, input: { projectName: job.input.name, path, stepId, summaries, diff, checks, profile } };
+    // The track's own profile (#136): EF Core's notes on aspnet-notes' database track, not ASP.NET Core's.
+    const frameworks = scan.frameworks.map((f) => f.profileId);
+    const profile = job.choice ? profileForTrack(frameworks, job.choice.track) : profileFor(frameworks);
+    const toolchain = toolchainOf(scan);
+    return { client, roles, input: { projectName: job.input.name, path, stepId, summaries, diff, checks, profile, ...(toolchain ? { toolchain } : {}) } };
   }
 
   /** The run in progress, for tests and for waiting on a job. */

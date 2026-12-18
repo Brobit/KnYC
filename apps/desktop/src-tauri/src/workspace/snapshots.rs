@@ -8,8 +8,11 @@ use std::process::Command;
 
 const GIT_DIR: &str = ".knyc/snapshots.git";
 /// Never in a snapshot: what installs and builds make, KnYC's own files. The workspace's
-/// `.gitignore` applies too, and git never adds a `.git` folder.
-const EXCLUDE: &str = "node_modules/\ndist/\nbuild/\ncoverage/\n.knyc/\n.knyc-*\n";
+/// `.gitignore` applies too, and git never adds a `.git` folder. Python's, Go's and .NET's
+/// outputs too (#136); only .NET's `bin/Debug` and `bin/Release`, since a `bin/` can be source.
+const EXCLUDE: &str = "node_modules/\ndist/\nbuild/\ncoverage/\n.knyc/\n.knyc-*\n\
+    .venv/\nvenv/\n__pycache__/\n.pytest_cache/\n.mypy_cache/\n*.pyc\n\
+    obj/\n**/bin/Debug/\n**/bin/Release/\nTestResults/\n*.trx\n";
 
 fn no_window(command: &mut Command) -> &mut Command {
     #[cfg(windows)]
@@ -109,5 +112,28 @@ mod tests {
         );
         // Nothing changed since: a snapshot still works (empty commit).
         assert_ne!(snapshot(root, "s03 skipped").unwrap(), second);
+    }
+
+    #[test]
+    fn leaves_python_and_dotnet_outputs_out_but_keeps_a_source_bin_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        for (path, text) in [
+            ("app/main.py", "app = 1\n"),
+            ("app/__pycache__/main.cpython-312.pyc", ""),
+            (".venv/lib/site.py", ""),
+            ("src/Api/Program.cs", "return;\n"),
+            ("src/Api/obj/project.assets.json", "{}"),
+            ("src/Api/bin/Debug/net10.0/Api.dll", ""),
+            ("tests/TestResults/run.trx", ""),
+            ("bin/www", "#!/usr/bin/env node\n"),
+        ] {
+            let file = root.join(path);
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(file, text).unwrap();
+        }
+        let commit = snapshot(root, "s01 passed").unwrap();
+        let files = git(root, &["ls-tree", "-r", "--name-only", &commit]).unwrap();
+        assert_eq!(files, "app/main.py\nbin/www\nsrc/Api/Program.cs");
     }
 }

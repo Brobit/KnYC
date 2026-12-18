@@ -232,6 +232,8 @@ describe("ChoosePathScreen", () => {
     expect(screen.getByRole("radio", { name: /Standard/ })).toHaveAttribute("aria-checked", "true");
     await user.click(screen.getByRole("button", { name: /Full project/ }));
     await user.click(screen.getByRole("radio", { name: /Deep dive/ }));
+    // The setup description is the project's language's (#136): the demo project is TypeScript.
+    expect(screen.getByText("package.json, tsconfig, build and test tools. Off = provided.")).toBeInTheDocument();
     await user.click(screen.getByRole("switch", { name: /Teach project setup/ }));
 
     const summary = screen.getByRole("complementary");

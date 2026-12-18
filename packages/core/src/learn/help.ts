@@ -8,6 +8,7 @@ import { z } from "zod";
 import type { AiClient } from "../ai/client.ts";
 import type { Lesson } from "../schemas/lesson.ts";
 import type { LearnerFiles } from "./hints.ts";
+import { fenceOf } from "../pipeline/language.ts";
 import { stepContext, type LessonInput } from "./lesson.ts";
 
 export const HELP_SYSTEM = `You are the teacher in KnYC, an app where developers learn a real codebase by rebuilding it one step at a time until the step's checks pass.
@@ -23,7 +24,7 @@ const HISTORY = 12;
 
 function learnerCode(files: LearnerFiles): string {
   const shown = [...files].map(([path, code]) =>
-    code === null ? `## ${path}\n(not written yet, or not shareable)` : `## ${path}\n\`\`\`\n${code.length > MAX_FILE ? `${code.slice(0, MAX_FILE)}\n… (cut)` : code}\n\`\`\``,
+    code === null ? `## ${path}\n(not written yet, or not shareable)` : `## ${path}\n\`\`\`${fenceOf(path)}\n${code.length > MAX_FILE ? `${code.slice(0, MAX_FILE)}\n… (cut)` : code}\n\`\`\``,
   );
   return shown.join("\n\n") || "(nothing yet)";
 }
