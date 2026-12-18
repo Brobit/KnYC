@@ -41,3 +41,17 @@ export const GO_SETUP_RULES: TrackRule[] = [
   { glob: "{go.mod,go.sum,go.work,go.work.sum,tools.go}", track: "setup" },
   { glob: "{.golangci.yml,.golangci.yaml,.golangci.toml,Makefile,.gitignore,.editorconfig,.env.example}", track: "setup" },
 ];
+
+/** .NET's setup files (#135): solutions and projects, shared build props, SDK and NuGet config. */
+export const CSHARP_SETUP_RULES: TrackRule[] = [
+  { glob: "{*.sln,*.slnx,*.csproj,Directory.Build.props,Directory.Build.targets,Directory.Packages.props,global.json,nuget.config,NuGet.config}", track: "setup" },
+  { glob: "{appsettings*.json,Properties/launchSettings.json,.editorconfig,.gitignore}", track: "setup" },
+];
+
+/** EF Core's files (#135): migrations, the DbContext, entities and what works on them. */
+export const EF_CORE_RULES: TrackRule[] = [
+  { glob: "**/Migrations/**", track: "database" },
+  { glob: "**/*DbContext.cs", track: "database" },
+  { glob: "**/*DbContextFactory.cs", track: "database" },
+  { glob: "**/{Data,Entities,Persistence}/**", track: "database" },
+];

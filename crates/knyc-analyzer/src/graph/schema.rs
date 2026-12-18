@@ -258,6 +258,76 @@ pub fn sqlalchemy_tables(source: &str, path: &str) -> BTreeMap<String, String> {
     tables
 }
 
+// EF Core (#135): a migration's operations name their tables (`CreateTable(name: "Notes"`,
+// `table: "Notes"`, `principalTable: "Users"`); a migration's designer file and the model
+// snapshot name them in `ToTable("Notes")`.
+static EF_TABLE_OPERATION: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"\b(?:CreateTable|DropTable|RenameTable)\s*\(\s*name\s*:\s*"(\w+)""#).unwrap()
+});
+static EF_TABLE_ARGUMENT: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#"\b(?:table|principalTable|newName)\s*:\s*"(\w+)""#).unwrap());
+static EF_TO_TABLE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#"\.ToTable\(\s*"(\w+)""#).unwrap());
+static EF_MIGRATION: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\b(?:class\s+\w+\s*:\s*(?:Migration|ModelSnapshot)\b|override\s+void\s+(?:Up|BuildTargetModel|BuildModel)\s*\()").unwrap()
+});
+/// `[Table("notes")]` on an entity class.
+static EF_TABLE_ATTRIBUTE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"\[\s*Table\(\s*"(\w+)"[^\]]*\]\s*(?:\[[^\]]*\]\s*)*(?:(?:public|internal|sealed|partial|abstract)\s+)*(?:class|record)\s+(\w+)"#).unwrap()
+});
+/// A DbContext's `DbSet<Note> Notes`: the entity, and the table it maps to by convention.
+static EF_DB_SET: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\bDbSet<\s*(\w+)\s*>\s+(\w+)").unwrap());
+/// `modelBuilder.Entity<Note>().ToTable("notes")` / `Entity<Note>(b => b.ToTable("notes")`.
+static EF_ENTITY_TO_TABLE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"\bEntity<\s*(\w+)\s*>\s*\(\s*\)\s*\.ToTable\(\s*"(\w+)"|\bEntity<\s*(\w+)\s*>\s*\(\s*(\w+)\s*=>\s*\{?\s*\w+\.ToTable\(\s*"(\w+)""#).unwrap()
+});
+
+/// EF Core (#135): the tables a C# file maps or touches, lower-cased. A migration, its designer
+/// file or the model snapshot touch tables (→ ""); an entity with `[Table("x")]` maps one.
+/// Entities named by a DbContext's `DbSet<T>` are found across files (`ef_db_sets`).
+pub fn csharp_tables(source: &str) -> BTreeMap<String, String> {
+    let mut tables = BTreeMap::new();
+    if EF_MIGRATION.is_match(source) {
+        for c in EF_TABLE_OPERATION
+            .captures_iter(source)
+            .chain(EF_TABLE_ARGUMENT.captures_iter(source))
+            .chain(EF_TO_TABLE.captures_iter(source))
+        {
+            tables.insert(c[1].to_lowercase(), String::new());
+        }
+        return tables;
+    }
+    for c in EF_TABLE_ATTRIBUTE.captures_iter(source) {
+        tables.insert(c[1].to_lowercase(), c[2].to_string());
+    }
+    tables
+}
+
+/// A DbContext's entities and their tables (`DbSet<NoteRecord> Notes` → ("NoteRecord", "notes")),
+/// a `ToTable` in OnModelCreating winning over the DbSet's name.
+pub fn ef_db_sets(source: &str) -> Vec<(String, String)> {
+    let mut named: BTreeMap<String, String> = BTreeMap::new();
+    for c in EF_ENTITY_TO_TABLE.captures_iter(source) {
+        let (entity, table) = match (c.get(1), c.get(2), c.get(3), c.get(5)) {
+            (Some(e), Some(t), _, _) | (_, _, Some(e), Some(t)) => (e.as_str(), t.as_str()),
+            _ => continue,
+        };
+        named.insert(entity.to_string(), table.to_lowercase());
+    }
+    EF_DB_SET
+        .captures_iter(source)
+        .map(|c| {
+            let entity = c[1].to_string();
+            let table = named
+                .get(&entity)
+                .cloned()
+                .unwrap_or_else(|| c[2].to_lowercase());
+            (entity, table)
+        })
+        .collect()
+}
+
 /// TypeORM's default table name: "BookLoan" → "book_loan".
 fn snake_case(name: &str) -> String {
     let mut out = String::new();
@@ -451,5 +521,50 @@ CREATE TABLE "new_Author" ("id" INTEGER);
 "#;
         let tables: Vec<_> = parse_sql(sql).tables.into_keys().collect();
         assert_eq!(tables, vec!["author", "book", "loan", "member"]);
+    }
+
+    #[test]
+    fn ef_core_entities_contexts_and_migrations() {
+        let context = r#"
+public class ShopContext(DbContextOptions<ShopContext> options) : DbContext(options)
+{
+    public DbSet<Product> Products => Set<Product>();
+    public DbSet<OrderLine> Lines { get; set; } = null!;
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<OrderLine>(line => line.ToTable("order_lines"));
+    }
+}"#;
+        assert_eq!(
+            ef_db_sets(context),
+            vec![
+                ("Product".to_string(), "products".to_string()),
+                ("OrderLine".to_string(), "order_lines".to_string()),
+            ]
+        );
+        assert!(csharp_tables(context).is_empty());
+        let entity =
+            "[Table(\"customers\")]\npublic sealed class Customer { public int Id { get; set; } }";
+        assert_eq!(
+            csharp_tables(entity).into_iter().collect::<Vec<_>>(),
+            vec![("customers".to_string(), "Customer".to_string())]
+        );
+        let migration = r#"public partial class AddLines : Migration
+{
+    protected override void Up(MigrationBuilder migrationBuilder)
+    {
+        migrationBuilder.CreateTable(name: "OrderLines", columns: table => new { Id = table.Column<int>(type: "INTEGER", nullable: false) });
+        migrationBuilder.AddForeignKey(name: "FK_x", table: "OrderLines", column: "ProductId", principalTable: "Products", principalColumn: "Id");
+    }
+}"#;
+        assert_eq!(
+            csharp_tables(migration).into_keys().collect::<Vec<_>>(),
+            vec!["orderlines", "products"]
+        );
+        let snapshot = "partial class ShopContextModelSnapshot : ModelSnapshot\n{\n    protected override void BuildModel(ModelBuilder modelBuilder)\n    {\n        modelBuilder.Entity(\"Shop.Product\", b => { b.ToTable(\"Products\"); });\n    }\n}";
+        assert_eq!(
+            csharp_tables(snapshot).into_keys().collect::<Vec<_>>(),
+            vec!["products"]
+        );
     }
 }

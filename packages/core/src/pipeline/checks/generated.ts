@@ -162,6 +162,9 @@ ${[...ctx.importPaths].map(([src, spec]) => `  - ${src} → "${spec}"`).join("\n
 - No timers longer than 2 seconds, no network access outside localhost, no files written.`;
 }
 
+/** A profile's recipe is written in its language (#135: SQLAlchemy's in Python, EF Core's in C#). */
+const RECIPE_FENCE: Record<CheckLanguage, string> = { javascript: "js", python: "python", go: "go", csharp: "csharp" };
+
 export function checksPrompt(ctx: StepContext, problems: string[] = []): string {
   const language =
     ctx.language === "python"
@@ -189,7 +192,7 @@ ${
     ? `
 How steps of ${ctx.profile.kind === "generic" ? "projects like this one" : `${ctx.profile.label} projects`} are usually checked:
 ${ctx.profile.check.hints.map((h) => `- ${h}`).join("\n")}
-${ctx.profile.check.recipe && (ctx.language ?? "javascript") === "javascript" ? `\nCode that works for this, to copy into a check:\n\`\`\`js\n${ctx.profile.check.recipe}\n\`\`\`\n` : ""}`
+${ctx.profile.check.recipe ? `\nCode that works for this, to copy into a check:\n\`\`\`${RECIPE_FENCE[ctx.language ?? "javascript"]}\n${ctx.profile.check.recipe}\n\`\`\`\n` : ""}`
     : ""
 }
 ${fileRules(ctx)}

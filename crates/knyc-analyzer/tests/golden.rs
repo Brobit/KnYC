@@ -107,3 +107,70 @@ fn method_calls_through_injected_services_are_dependencies() {
     // No made-up edges for names that aren't methods of a known class.
     assert!(!g.symbol_edges.iter().any(|(_, to)| to.ends_with(".json")));
 }
+
+#[test]
+fn aspnet_notes_has_its_ef_core_database_in_the_graph() {
+    let s = scan(&golden("aspnet-notes"), NO_TOOLCHAINS).unwrap();
+    let frameworks: Vec<_> = s
+        .frameworks
+        .iter()
+        .map(|f| (f.profile_id, f.version.clone(), f.root.as_str()))
+        .collect();
+    assert_eq!(
+        frameworks,
+        vec![
+            ("aspnetcore", Some("10.0".to_string()), "src/Notes.Api"),
+            ("efcore", Some("10.0.16".to_string()), "src/Notes.Api"),
+        ]
+    );
+    assert_eq!(
+        s.commands[0].run.as_deref(),
+        Some("dotnet run --no-launch-profile --project src/Notes.Api/Notes.Api.csproj")
+    );
+
+    let g = knyc_analyzer::graph::build(&golden("aspnet-notes")).unwrap();
+    assert!(g.unresolved.is_empty() && g.files.iter().all(|f| !f.parse_errors));
+    let api = |p: &str| format!("src/Notes.Api/{p}");
+    let tables = |p: &str| {
+        let file = g.files.iter().find(|f| f.path == api(p)).unwrap();
+        file.tables.clone().into_iter().collect::<Vec<_>>()
+    };
+    // The DbSet names the entity's table; migrations, designers and the snapshot touch it.
+    assert_eq!(
+        tables("Data/NoteRecord.cs"),
+        vec![("notes".into(), "NoteRecord".into())]
+    );
+    assert_eq!(
+        tables("Migrations/20261218124843_AddNoteTags.cs"),
+        vec![("notes".into(), String::new())]
+    );
+    let edge = |from: &str, to: &str| {
+        g.edges
+            .iter()
+            .any(|e| e.from == api(from) && e.to == api(to))
+    };
+    let initial = "Migrations/20261218124818_Initial.cs";
+    let tags = "Migrations/20261218124843_AddNoteTags.cs";
+    let snapshot = "Migrations/NotesDbContextModelSnapshot.cs";
+    // A migration and its designer are one partial class: taught together.
+    assert!(edge(
+        initial,
+        "Migrations/20261218124818_Initial.Designer.cs"
+    ));
+    assert!(edge(
+        "Migrations/20261218124818_Initial.Designer.cs",
+        initial
+    ));
+    assert_eq!(g.cycles.len(), 2);
+    // Migrations in order, the snapshot last; the code using the entity waits for it.
+    assert!(edge(tags, initial) && edge(snapshot, tags));
+    assert!(edge(initial, "Data/NoteRecord.cs"));
+    assert!(edge("Data/EfNoteStore.cs", snapshot));
+    // The DbContext holds the schema: it doesn't wait for the migrations.
+    assert!(
+        !g.edges
+            .iter()
+            .any(|e| e.from == api("Data/NotesDbContext.cs") && e.to.contains("Migrations/"))
+    );
+    assert_eq!(g.layers.last().unwrap(), &vec![api("Program.cs")]);
+}

@@ -380,15 +380,49 @@ fn frameworks(walked: &Walk, packages: &[Package]) -> Vec<Framework> {
                 version,
                 root,
             });
-        } else if name.ends_with(".csproj") && text(&file.path).contains("microsoft.net.sdk.web") {
-            found.push(Framework {
-                profile_id: "aspnetcore",
-                version: None,
-                root,
-            });
+        } else if name.ends_with(".csproj") {
+            let project = text(&file.path);
+            let version = |package: &str| {
+                PACKAGE_VERSION
+                    .captures_iter(&project)
+                    .find(|c| &c[1] == package)
+                    .map(|c| c[2].to_string())
+            };
+            if project.contains("microsoft.net.sdk.web") {
+                found.push(Framework {
+                    profile_id: "aspnetcore",
+                    version: dotnet_framework_version(&project),
+                    root: root.clone(),
+                });
+            }
+            // EF Core (#135), the database next to it.
+            if project.contains("\"microsoft.entityframeworkcore") {
+                found.push(Framework {
+                    profile_id: "efcore",
+                    version: version("microsoft.entityframeworkcore.sqlite")
+                        .or_else(|| version("microsoft.entityframeworkcore.sqlserver"))
+                        .or_else(|| version("npgsql.entityframeworkcore.postgresql"))
+                        .or_else(|| version("microsoft.entityframeworkcore")),
+                    root,
+                });
+            }
         }
     }
     found
+}
+
+/// A PackageReference in a lower-cased project file: (name, version).
+static PACKAGE_VERSION: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+    regex::Regex::new(r#"<packagereference\s+include\s*=\s*"([^"]+)"\s+version\s*=\s*"([^"]+)""#)
+        .expect("valid regex")
+});
+
+/// "net10.0" in a lower-cased project file → "10.0".
+fn dotnet_framework_version(project: &str) -> Option<String> {
+    let start = project.find("<targetframework>")? + "<targetframework>".len();
+    let value = &project[start..];
+    let value = &value[..value.find('<')?];
+    value.trim().strip_prefix("net").map(str::to_string)
 }
 
 fn test_runners(walked: &Walk, packages: &[Package]) -> Vec<TestRunner> {

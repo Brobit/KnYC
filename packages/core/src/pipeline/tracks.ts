@@ -195,6 +195,39 @@ function goRoutes(code: string): { method: string; path: string }[] {
   return routes;
 }
 
+// ASP.NET Core (#135): minimal APIs on route groups (`var notes = app.MapGroup("/notes")`,
+// `notes.MapGet("/{id:int}", Get)`), and controllers (`[Route("api/[controller]")]` with
+// `[HttpGet("{id}")]`).
+const CS_GROUP = /\b(?:var\s+)?(\w+)\s*=\s*(\w+)\.MapGroup\(\s*"([^"]*)"/g;
+const CS_MAP = /\b(\w+)\.Map(Get|Post|Put|Patch|Delete|Methods)\(\s*"([^"]*)"/g;
+const CS_CONTROLLER_ROUTE = /\[Route\(\s*"([^"]*)"\s*\)\][\s\S]*?class\s+(\w+?)(?:Controller)?\b/;
+const CS_ACTION = /\[Http(Get|Post|Put|Patch|Delete)(?:\(\s*"([^"]*)"\s*\))?\]/g;
+// Configuration the code reads: Configuration["Key"], GetConnectionString("Notes"), GetSection("Notes"), environment variables.
+const CS_CONFIG = /\bConfiguration\[\s*"([\w:]+)"\s*\]|\bGetConnectionString\(\s*"(\w+)"\s*\)|\bEnvironment\.GetEnvironmentVariable\(\s*"(\w+)"\s*\)/g;
+const EF_TABLE = /\bCreateTable\(\s*name\s*:\s*"(\w+)"[\s\S]*?columns\s*:\s*table\s*=>\s*new\s*\{([\s\S]*?)\}\s*,\s*constraints/g;
+const EF_COLUMN = /^\s*(\w+)\s*=\s*table\.Column</gm;
+const EF_ADD_COLUMN = /\bAddColumn<[^>]*>\(\s*name\s*:\s*"(\w+)"\s*,\s*table\s*:\s*"(\w+)"/g;
+
+/** The routes a C# file maps: minimal APIs with their groups' prefixes (nested ones too), and controller actions. */
+function csharpRoutes(code: string): { method: string; path: string }[] {
+  const groups = new Map<string, { parent: string; prefix: string }>();
+  for (const m of code.matchAll(CS_GROUP)) groups.set(m[1]!, { parent: m[2]!, prefix: m[3]! });
+  const prefixOf = (name: string, seen = new Set<string>()): string => {
+    const group = groups.get(name);
+    if (!group || seen.has(name)) return "";
+    seen.add(name);
+    return `${prefixOf(group.parent, seen)}/${group.prefix.replace(/^\/+|\/+$/g, "")}`.replace(/\/+$/, "");
+  };
+  const join = (prefix: string, path: string) => `${prefix}/${path.replace(/^\/+/, "")}`.replace(/\/+$/, "").replace(/\/{2,}/g, "/") || "/";
+  const routes = [...code.matchAll(CS_MAP)].map((m) => ({ method: m[2] === "Methods" ? "ANY" : m[2]!.toUpperCase(), path: join(prefixOf(m[1]!), m[3]!) }));
+  const controller = CS_CONTROLLER_ROUTE.exec(code);
+  if (controller) {
+    const base = `/${controller[1]!.replace("[controller]", controller[2]!.toLowerCase()).replace(/^\/+/, "")}`;
+    for (const m of code.matchAll(CS_ACTION)) routes.push({ method: m[1]!.toUpperCase(), path: join(base, m[2] ?? "") });
+  }
+  return routes;
+}
+
 const ENV_VAR = /\bprocess\.env(?:\.([A-Z][A-Z0-9_]*)|\[\s*['"]([A-Z][A-Z0-9_]*)['"]\s*\])|\bimport\.meta\.env\.([A-Z][A-Z0-9_]*)/g;
 const PRISMA_MODEL = /^\s*model\s+(\w+)\s*\{([\s\S]*?)^\s*\}/gm;
 const SQL_TABLE = /create\s+table\s+(?:if\s+not\s+exists\s+)?["`]?(\w+)["`]?\s*\(([\s\S]*?)\);/gi;
@@ -210,6 +243,7 @@ export function extractContracts(sources: Map<string, string>, split: TrackSplit
     const key = `${track}:${JSON.stringify(contract)}`;
     if (!found.has(key)) found.set(key, { track, contract });
   };
+  const efTables = new Map<string, string[]>();
   for (const [path, code] of sources) {
     const track = split.files[path] ?? (path.endsWith(".prisma") || path.endsWith(".sql") ? "database" : undefined);
     if (!track) continue;
@@ -218,6 +252,16 @@ export function extractContracts(sources: Map<string, string>, split: TrackSplit
       if (track === "backend" && /(^|\/)urls\.py$/.test(path)) for (const m of code.matchAll(DJANGO_PATH)) add(track, { kind: "http", method: "ANY", path: `/${m[1]!}` });
       if (track === "database") for (const table of [...djangoTables(path, code), ...sqlalchemyTables(code)]) add(track, { kind: "db-table", ...table });
       for (const m of code.matchAll(PY_ENV)) add(track, { kind: "env", name: (m[1] ?? m[2] ?? m[3])! });
+      continue;
+    }
+    if (path.endsWith(".cs")) {
+      if (track === "backend") for (const route of csharpRoutes(code)) add(track, { kind: "http", ...route });
+      if (track === "database") {
+        // A table's columns over its migrations (a later one adds some), one contract per table.
+        for (const m of code.matchAll(EF_TABLE)) efTables.set(m[1]!, [...(efTables.get(m[1]!) ?? []), ...[...m[2]!.matchAll(EF_COLUMN)].map((c) => c[1]!)]);
+        for (const m of code.matchAll(EF_ADD_COLUMN)) efTables.set(m[2]!, [...(efTables.get(m[2]!) ?? []), m[1]!]);
+      }
+      for (const m of code.matchAll(CS_CONFIG)) add(track, { kind: "env", name: m[1] ?? (m[2] ? `ConnectionStrings:${m[2]}` : m[3]!) });
       continue;
     }
     if (path.endsWith(".go")) {
@@ -240,6 +284,7 @@ export function extractContracts(sources: Map<string, string>, split: TrackSplit
       }
     }
   }
+  for (const [name, columns] of efTables) add("database", { kind: "db-table", name, columns: [...new Set(columns)] });
   return [...found.values()];
 }
 
