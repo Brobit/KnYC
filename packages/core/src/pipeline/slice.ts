@@ -13,6 +13,11 @@ export interface SliceContext {
    * known unit (then the import is kept, to be safe).
    */
   symbolExists(path: string, name: string): boolean | undefined;
+  /**
+   * C# (#134): does a file declare namespace `ns` (or one inside it) at step k? `undefined` when
+   * no file of the project does (a library's namespace: its `using` stays).
+   */
+  namespaceExists?(ns: string): boolean | undefined;
 }
 
 const COMMENT_OR_DECORATOR = /^\s*(\/\/|\/\*|\*|@)/;
@@ -176,6 +181,23 @@ function pruneGoImports(source: string, file: GraphFile, ctx: SliceContext): str
     .replace(new RegExp(`^${DROPPED}\n?`, "gm"), "");
 }
 
+/** `using A.B;`, `global using A.B;`, `using static A.B.C;`, `using X = A.B.C;` */
+const CS_USING = /^(?:global\s+)?using\s+(static\s+)?(?:(\w+)\s*=\s*)?([\w.]+)\s*;[ \t]*$/gm;
+
+/**
+ * C# (#134): a `using` of the project's namespace that no file declares yet doesn't compile (an
+ * unused one is only a warning). A static or alias using names a type: its namespace is what's
+ * before it.
+ */
+function pruneCsharpUsings(source: string, ctx: SliceContext): string {
+  return source
+    .replace(CS_USING, (statement, isStatic: string | undefined, alias: string | undefined, target: string) => {
+      const ns = isStatic || alias ? target.slice(0, Math.max(0, target.lastIndexOf("."))) : target;
+      return ctx.namespaceExists?.(ns) === false ? DROPPED : statement;
+    })
+    .replace(new RegExp(`^${DROPPED}\n?`, "gm"), "");
+}
+
 /** An import line that goes, with its line break. */
 const DROPPED = "\u0000knyc-dropped\u0000";
 
@@ -216,7 +238,8 @@ export function sliceSource(content: string, file: GraphFile, atoms: Atom[], kee
   // generated from the first step.
   const prisma = file.language === "prisma";
   if (!prisma && !atoms.some((a) => keep.has(a.id))) return null;
-  if (atoms.every((a) => keep.has(a.id))) return content; // complete: the original, untouched
+  // Complete: the original, untouched; a C# file's usings of namespaces no file declares yet go (#134).
+  if (atoms.every((a) => keep.has(a.id))) return file.language === "csharp" ? pruneCsharpUsings(content, ctx) : content;
 
   const lines = content.split("\n");
   const python = file.language === "python";
@@ -226,6 +249,8 @@ export function sliceSource(content: string, file: GraphFile, atoms: Atom[], kee
     ? fillEmptyClasses(prunePythonImports(source, file, ctx))
     : file.language === "go"
     ? pruneGoImports(source, file, ctx)
+    : file.language === "csharp"
+    ? pruneCsharpUsings(source, ctx)
     : prisma
     ? pruneRelations(source, new Set(atoms.filter((a) => !keep.has(a.id)).map((a) => a.id.slice(a.id.indexOf("#") + 1))))
     : pruneExports(pruneImports(source, file, ctx), file, ctx);

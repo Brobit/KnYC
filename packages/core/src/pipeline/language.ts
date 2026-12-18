@@ -1,8 +1,8 @@
 // The language a step's code and checks are written in (#128): prompts say it, code blocks are
 // fenced with it, and generated checks are written in it (pytest for Python, go test for Go,
-// node:test otherwise).
+// xUnit for C#, node:test otherwise).
 
-export type CheckLanguage = "javascript" | "python" | "go";
+export type CheckLanguage = "javascript" | "python" | "go" | "csharp";
 
 const EXTENSIONS: Record<string, { label: string; fence: string }> = {
   py: { label: "Python", fence: "python" },
@@ -36,7 +36,8 @@ export function languageLabel(paths: Iterable<string>): string | null {
 }
 
 /** The language a package's checks are written in: its scan language. */
-export const checkLanguageOf = (pkg: { language?: unknown } | undefined): CheckLanguage => (pkg?.language === "python" ? "python" : pkg?.language === "go" ? "go" : "javascript");
+export const checkLanguageOf = (pkg: { language?: unknown } | undefined): CheckLanguage =>
+  pkg?.language === "python" || pkg?.language === "go" || pkg?.language === "csharp" ? pkg.language : "javascript";
 
 /** How a Go package is imported (#132): the module path, then its folder in the module. */
 export const goPackagePath = (module: string, dir: string) => (dir === "." || dir === "" ? module : `${module}/${dir}`);

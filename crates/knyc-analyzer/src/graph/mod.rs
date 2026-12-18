@@ -2,6 +2,7 @@
 //! file and symbol dependencies, cycles, and layers from leaves to entry points.
 //! TypeScript and JavaScript for now; other languages come with their profiles.
 
+mod csharp;
 mod deploy;
 mod go;
 pub mod parse;
@@ -56,6 +57,13 @@ pub struct FileNode {
     /// Go (#132): method names the file's interfaces declare.
     #[serde(skip)]
     pub interface_methods: BTreeSet<String>,
+    /// C# (#134): the file's namespace; `using`s of the project's namespaces that no file declares
+    /// yet are removed from a step's code.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub namespace: Option<String>,
+    /// C# (#134): every `using` of the file (its imports are only the libraries' namespaces).
+    #[serde(skip)]
+    pub usings: Vec<parse::Import>,
 }
 
 #[derive(Debug, Serialize)]
@@ -102,6 +110,14 @@ pub fn is_test_file(path: &str) -> bool {
             && (name.starts_with("test_") || name.ends_with("_test.py") || name == "conftest.py"))
         // go test (#132)
         || name.ends_with("_test.go")
+        // C# test projects and classes (#134): Notes.Api.Tests/…, NoteServiceTests.cs
+        || (name.ends_with(".cs")
+            && (path.split('/').any(|dir| {
+                [".Tests", ".Test", ".UnitTests", ".IntegrationTests", ".Specs"]
+                    .iter()
+                    .any(|suffix| dir.ends_with(suffix))
+            }) || name.ends_with("Tests.cs")
+                || name.ends_with("Test.cs")))
 }
 
 pub fn build(root: &Path) -> anyhow::Result<Graph> {
@@ -125,6 +141,7 @@ pub fn from_walk(walked: &Walk) -> anyhow::Result<Graph> {
         .collect();
 
     let mut files = Vec::new();
+    let mut csharp_bases: HashMap<String, BTreeMap<String, Vec<String>>> = HashMap::new();
     for file in walked.ai_files() {
         let Some(lang) = Lang::from_path(&file.path) else {
             continue;
@@ -142,6 +159,7 @@ pub fn from_walk(walked: &Walk) -> anyhow::Result<Graph> {
             tables,
             package,
             interface_methods,
+            bases,
         } = parse::parse(lang, &source)?;
         // A Vue component is one unit named after its file, as other files import it (#94).
         let (exports, symbols) = if lang == Lang::Vue {
@@ -180,7 +198,15 @@ pub fn from_walk(walked: &Walk) -> anyhow::Result<Graph> {
             }
             _ => tables,
         };
-        let imports = if lang == Lang::Python {
+        // C# (#134): the libraries' namespaces are found once every file's namespace is known.
+        let usings = if lang == Lang::CSharp {
+            imports.clone()
+        } else {
+            Vec::new()
+        };
+        let imports = if lang == Lang::CSharp {
+            Vec::new()
+        } else if lang == Lang::Python {
             python_imports(&file.path, imports, &known, &py_roots, &py_tops)
         } else if lang == Lang::Go {
             go_imports(imports, &known, &go_modules)
@@ -217,10 +243,20 @@ pub fn from_walk(walked: &Walk) -> anyhow::Result<Graph> {
             symbols,
             augments,
             tables,
+            namespace: if lang == Lang::CSharp {
+                package.clone()
+            } else {
+                None
+            },
             package,
             interface_methods,
+            usings,
         });
+        if lang == Lang::CSharp {
+            csharp_bases.insert(file.path.clone(), bases);
+        }
     }
+    csharp_files(&mut files, &csharp_bases);
 
     let mut symbol_edges = symbol_edges(&files);
     let (database_files, database_symbols) = database_edges(&files, &symbol_edges);
@@ -239,7 +275,9 @@ pub fn from_walk(walked: &Walk) -> anyhow::Result<Graph> {
             from.split('#').next().unwrap_or(from),
             to.split('#').next().unwrap_or(to),
         );
-        if from != to && language.get(from) == Some(&"go") && language.get(to) == Some(&"go") {
+        let same_language = language.get(from) == language.get(to);
+        let linked = matches!(language.get(from), Some(&"go" | &"csharp"));
+        if from != to && same_language && linked {
             edges.insert(Edge {
                 from: from.to_string(),
                 to: to.to_string(),
@@ -460,6 +498,12 @@ fn resolve(from: &str, specifier: &str, known: &BTreeSet<&str>) -> Option<String
 fn symbol_edges(files: &[FileNode]) -> Vec<(String, String)> {
     let by_path: HashMap<&str, &FileNode> = files.iter().map(|f| (f.path.as_str(), f)).collect();
     let mut edges = BTreeSet::new();
+    let csharp_globals: BTreeSet<&str> = files
+        .iter()
+        .flat_map(|f| f.usings.iter())
+        .filter(|u| u.names == ["global"])
+        .map(|u| u.specifier.as_str())
+        .collect();
     for file in files {
         // Local name → (file, symbol) it refers to.
         let mut scope: HashMap<&str, (&str, &str)> = HashMap::new();
@@ -488,6 +532,38 @@ fn symbol_edges(files: &[FileNode]) -> Vec<(String, String)> {
         {
             for sym in other.symbols.iter().filter(|s| !s.name.contains('.')) {
                 scope.insert(&sym.name, (other.path.as_str(), sym.name.as_str()));
+            }
+        }
+        // C# (#134): the types of the namespaces it sees, aliases (`using Store = …;`) and
+        // the types of a `using static` class.
+        if file.language == "csharp" {
+            let visible = csharp_visible(file, &csharp_globals);
+            for other in files.iter().filter(|o| {
+                o.language == "csharp"
+                    && o.path != file.path
+                    && (!o.test || file.test)
+                    && visible.contains(o.namespace.as_deref().unwrap_or(""))
+            }) {
+                for sym in other.symbols.iter().filter(|s| !s.name.contains('.')) {
+                    scope.insert(&sym.name, (other.path.as_str(), sym.name.as_str()));
+                }
+            }
+            for using in file.usings.iter().filter(|u| !u.names.is_empty()) {
+                let Some((ns, ty)) = using.specifier.rsplit_once('.') else {
+                    continue;
+                };
+                let Some(home) = files.iter().find(|o| {
+                    o.namespace.as_deref() == Some(ns) && o.symbols.iter().any(|s| s.name == ty)
+                }) else {
+                    continue;
+                };
+                let name = match using.names[0].as_str() {
+                    "static" | "global" => ty,
+                    alias => alias,
+                };
+                if let Some(sym) = home.symbols.iter().find(|s| s.name == ty) {
+                    scope.insert(name, (home.path.as_str(), sym.name.as_str()));
+                }
             }
         }
         for sym in file.symbols.iter().filter(|s| !s.name.contains('.')) {
@@ -581,6 +657,23 @@ fn symbol_edges(files: &[FileNode]) -> Vec<(String, String)> {
             }
         }
     }
+    // C# (#134): an extension method is called as a member of what it extends
+    // (`app.MapNotes()`), without its class's name.
+    for file in files.iter().filter(|f| f.language == "csharp") {
+        for sym in &file.symbols {
+            let from = format!("{}#{}", file.path, sym.name);
+            for other in files.iter().filter(|o| {
+                o.language == "csharp" && !o.augments.is_empty() && (!o.test || file.test)
+            }) {
+                for extension in &other.augments {
+                    let name = extension.rsplit('.').next().unwrap_or(extension);
+                    if sym.members.contains(name) && *extension != sym.name {
+                        edges.insert((from.clone(), format!("{}#{extension}", other.path)));
+                    }
+                }
+            }
+        }
+    }
     // Module augmentation: `app.links` exists because a plugin's `declare module "fastify"` adds
     // it and the plugin decorates the app with it, so what uses the member needs that file's code
     // (its exported functions, classes and values). A file that imports it is already ordered
@@ -664,6 +757,129 @@ fn symbol_edges(files: &[FileNode]) -> Vec<(String, String)> {
     }
     edges.extend(added);
     edges.into_iter().collect()
+}
+
+/// C# (#134), once every file is parsed: a `using` of a namespace no file declares is a library's
+/// (an import of that package); a class's methods that implement its interfaces' members stay in
+/// its unit (kind Field), since the class doesn't compile without them.
+fn csharp_files(files: &mut [FileNode], bases: &HashMap<String, BTreeMap<String, Vec<String>>>) {
+    let namespaces: BTreeSet<String> = files.iter().filter_map(|f| f.namespace.clone()).collect();
+    let local = |ns: &str| {
+        namespaces
+            .iter()
+            .any(|n| n == ns || n.starts_with(&format!("{ns}.")))
+    };
+    let mut interfaces: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for file in files.iter().filter(|f| f.language == "csharp") {
+        for entry in &file.interface_methods {
+            if let Some((iface, member)) = entry.split_once('.') {
+                interfaces
+                    .entry(iface.to_string())
+                    .or_default()
+                    .insert(member.to_string());
+            }
+        }
+    }
+    for file in files.iter_mut().filter(|f| f.language == "csharp") {
+        file.imports = file
+            .usings
+            .iter()
+            .filter(|u| {
+                // An alias or a static using names a type: its namespace is what's before it.
+                let ns = if u.names.is_empty() || u.names == ["global"] {
+                    u.specifier.as_str()
+                } else {
+                    u.specifier.rsplit_once('.').map_or("", |(ns, _)| ns)
+                };
+                !local(ns)
+            })
+            .map(|u| FileImport {
+                specifier: u.specifier.clone(),
+                resolved: None,
+                package: Some(u.specifier.clone()),
+                names: u.names.clone(),
+                type_only: false,
+                reexport: false,
+                module: false,
+            })
+            .collect();
+        let Some(classes) = bases.get(&file.path) else {
+            continue;
+        };
+        for (class, listed) in classes {
+            let needed = csharp::required_members(listed, &interfaces);
+            for symbol in file.symbols.iter_mut().filter(|s| {
+                s.kind == parse::SymbolKind::Method
+                    && s.name.split_once('.').is_some_and(|(owner, name)| {
+                        owner == class
+                            && name != "constructor"
+                            && needed.as_ref().map_or(s.exported, |n| n.contains(name))
+                    })
+            }) {
+                symbol.kind = parse::SymbolKind::Field;
+            }
+        }
+        // What stays in a type's unit (its own code, its constructors, the members it must have)
+        // can't call a method that comes later: those methods stay too, and what they call.
+        let owners: BTreeSet<String> = file
+            .symbols
+            .iter()
+            .filter(|s| !s.name.contains('.'))
+            .map(|s| s.name.clone())
+            .collect();
+        loop {
+            let staying: BTreeSet<(String, String)> = file
+                .symbols
+                .iter()
+                .filter(|s| {
+                    !s.name.contains('.')
+                        || s.kind == parse::SymbolKind::Field
+                        || s.name.ends_with(".constructor")
+                })
+                .flat_map(|s| {
+                    let owner = s.name.split('.').next().unwrap_or(&s.name).to_string();
+                    s.members.iter().map(move |m| (owner.clone(), m.clone()))
+                })
+                .collect();
+            let mut changed = false;
+            for symbol in file.symbols.iter_mut().filter(|s| {
+                s.kind == parse::SymbolKind::Method && !s.name.ends_with(".constructor")
+            }) {
+                let Some((owner, name)) = symbol.name.split_once('.') else {
+                    continue;
+                };
+                if owners.contains(owner)
+                    && staying.contains(&(owner.to_string(), name.to_string()))
+                {
+                    symbol.kind = parse::SymbolKind::Field;
+                    changed = true;
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+    }
+}
+
+/// The namespaces a C# file sees (#134): its own and the ones around it, its `using`s, and the
+/// project's `global using`s.
+fn csharp_visible<'a>(file: &'a FileNode, globals: &BTreeSet<&'a str>) -> BTreeSet<&'a str> {
+    let mut visible: BTreeSet<&str> = globals.clone();
+    if let Some(ns) = file.namespace.as_deref() {
+        let mut current = ns;
+        visible.insert(current);
+        while let Some((outer, _)) = current.rsplit_once('.') {
+            visible.insert(outer);
+            current = outer;
+        }
+    } else {
+        visible.insert("");
+    }
+    for using in file.usings.iter().filter(|u| u.names.is_empty()) {
+        visible.insert(using.specifier.as_str());
+    }
+    visible
 }
 
 /// Two Go files of the same package (#132): same folder, same package clause.

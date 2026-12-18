@@ -1,7 +1,8 @@
 // Stage ⑧, part 2 (design/02): checks written by the AI for steps the project's tests don't
 // cover. They use Node's built-in test runner on the compiled code, so they need no extra
 // dependency; in a Python project, pytest on the source modules (#128); in a Go module, a
-// `_test.go` file in the package it tests (#132). Each one must fail
+// `_test.go` file in the package it tests (#132); in a .NET solution, an xUnit test class in a test
+// project KnYC adds next to it (#134). Each one must fail
 // before its step, pass at its step, and pass at the last step.
 
 import { z } from "zod";
@@ -30,15 +31,20 @@ export const GO_CHECKS_SYSTEM = `You write automated checks for KnYC, an app tha
 A check proves that one step is done: it must FAIL on the code before the step and PASS on the code after it.
 The project is written in Go: write small, deterministic tests with the standard testing package. Only test behavior the step adds.`;
 
+/** The same for a .NET solution (#134): xUnit. */
+export const CSHARP_CHECKS_SYSTEM = `You write automated checks for KnYC, an app that teaches a codebase by having learners rebuild it step by step.
+A check proves that one step is done: it must FAIL on the code before the step and PASS on the code after it.
+The project is written in C#: write small, deterministic xUnit tests. Only test behavior the step adds.`;
+
 export const checksSystem = (language: CheckLanguage = "javascript") =>
-  language === "python" ? PYTHON_CHECKS_SYSTEM : language === "go" ? GO_CHECKS_SYSTEM : CHECKS_SYSTEM;
+  language === "python" ? PYTHON_CHECKS_SYSTEM : language === "go" ? GO_CHECKS_SYSTEM : language === "csharp" ? CSHARP_CHECKS_SYSTEM : CHECKS_SYSTEM;
 
 export const generatedAnswer = z.object({
   checks: z
     .array(
       z.object({
         label: z.string().min(5).max(80).describe("Shown to the learner: 'POST /notes returns 201'"),
-        code: z.string().min(20).describe("A complete test file: ESM with node:test and node:assert/strict, a pytest module in a Python project, or a Go _test.go file in a Go module"),
+        code: z.string().min(20).describe("A complete test file: ESM with node:test and node:assert/strict, a pytest module in a Python project, a Go _test.go file in a Go module, or a C# xUnit test class in a .NET project"),
       }),
     )
     .max(3)
@@ -69,10 +75,36 @@ export interface StepContext {
   language?: CheckLanguage;
   /** Go (#132): the package the checks go in (its folder in the module, and its name). */
   goPackage?: { dir: string; name: string };
+  /** C# (#134): the project the checks test, and whether it's an ASP.NET Core app. */
+  csharpProject?: { name: string; web: boolean };
 }
 
 /** The rules for a check file, per language. */
 function fileRules(ctx: StepContext): string {
+  if (ctx.language === "csharp") {
+    const project = ctx.csharpProject ?? { name: "the project", web: false };
+    return `Rules for each check file:
+- A C# file with one public xUnit test class, in a test project of its own that references ${project.name}: tests are
+  \`[Fact]\` (or \`[Theory]\` with \`[InlineData]\`) public methods, asserting with Assert.*. Start it with its \`using\`s
+  (Xunit and the project's namespaces); KnYC sets its namespace.
+- Use only the .NET base library, xUnit, and these packages if useful: ${ctx.dependencies.join(", ") || "none"}.
+- The project's code is in these namespaces:
+${[...ctx.importPaths].map(([src, ns]) => `  - ${src} → ${ns}`).join("\n") || "  (none)"}
+- Before this step, the types or methods it adds don't exist: the check must fail then (a compile error is fine).
+- Test behavior: call the code and assert on what it returns or does. A check that only creates an object, or only
+  asserts that something isn't null, proves nothing. If the step only adds types or nothing callable, return no
+  checks and say why.
+- Use only the public API: public types, constructors, methods and properties. Never use reflection or internal
+  members: the learner may name them differently. To control time, pass a TimeProvider or a clock the way the code
+  allows (a constructor parameter), or don't assert on it.${
+      project.web
+        ? `
+- The web app: test it in-process with Microsoft.AspNetCore.Mvc.Testing's WebApplicationFactory<Program> and its
+  CreateClient(); never start a server on a fixed port.`
+        : ""
+    }
+- No sleeps longer than 2 seconds, no network access outside localhost, no files written outside Path.GetTempPath().`;
+  }
   if (ctx.language === "go") {
     const pkg = ctx.goPackage ?? { dir: ".", name: "main" };
     return `Rules for each check file:
@@ -131,7 +163,14 @@ ${[...ctx.importPaths].map(([src, spec]) => `  - ${src} → "${spec}"`).join("\n
 }
 
 export function checksPrompt(ctx: StepContext, problems: string[] = []): string {
-  const language = ctx.language === "python" ? "\nLanguage: Python (write the checks with pytest)" : ctx.language === "go" ? "\nLanguage: Go (write the checks with go test)" : "";
+  const language =
+    ctx.language === "python"
+      ? "\nLanguage: Python (write the checks with pytest)"
+      : ctx.language === "go"
+      ? "\nLanguage: Go (write the checks with go test)"
+      : ctx.language === "csharp"
+      ? "\nLanguage: C# (write the checks with xUnit)"
+      : "";
   return `Step ${ctx.step.id}: ${ctx.step.title}${language}
 Goal: ${ctx.step.goal}
 
@@ -171,6 +210,8 @@ export interface CandidateCheck {
   file: string;
   /** The package it runs in (#87); "." by default. */
   root?: string;
+  /** Files it needs next to it, written with it (C#, #134: the checks' test project). */
+  support?: { path: string; code: string }[];
 }
 
 /** Go (#132): a generated check's file in its package folder, and the suffix its names get. */
@@ -207,10 +248,76 @@ export function prepareGoCheck(code: string, file: string, packageName: string):
   return out.replace(token, (match, name: string | undefined) => (name ? `${name}${suffix}` : match));
 }
 
-/** The command that runs a generated check, from its package folder: pytest for a Python one (#128), go test for a Go one (#132). */
+/** C# (#134): the test project KnYC adds for its checks, in the checks folder. */
+export const CSHARP_CHECKS_PROJECT = "Knyc.Checks.csproj";
+/** A generated C# check's file, and the namespace it gets. */
+export const csharpCheckFile = (checksDir: string, stepId: string, attempt: number, index: number) => `${checksDir}/Knyc_${stepId}_${attempt}_${index}Tests.cs`;
+const CSHARP_CHECK_FILE = /(?:^|\/)Knyc_(\w+?)_(\d+)_(\d+)Tests\.cs$/;
+const csharpNamespace = (file: string) => {
+  const m = CSHARP_CHECK_FILE.exec(file);
+  return m ? `Knyc.Checks.${m[1]!.replace(/^(\d)/, "_$1")}x${m[2]}x${m[3]}` : "Knyc.Checks";
+};
+
+/**
+ * C# (#134): every check of the test project builds together, so each gets a namespace of its
+ * own (`Knyc.Checks.s05x1x2`), which `dotnet test --filter` then selects.
+ */
+export function prepareCsharpCheck(code: string, file: string): string {
+  const ns = csharpNamespace(file);
+  if (/^\s*namespace\s+[\w.]+/m.test(code)) return code.replace(/^(\s*namespace\s+)[\w.]+/m, `$1${ns}`);
+  // File-scoped, after the usings (and an extern alias or a comment above them).
+  const head = /^(?:\s*(?:\/\/[^\n]*|(?:global\s+)?using\s[^;\n]*;|extern\s+alias\s[^;\n]*;)[ \t]*\n)*/.exec(code)?.[0] ?? "";
+  return `${head}${head && !head.endsWith("\n\n") ? "\n" : ""}namespace ${ns};\n\n${code.slice(head.length).replace(/^\n+/, "")}`;
+}
+
+export interface CsharpChecksProject {
+  /** The tested project's .csproj, relative to the checks folder ("../src/Api/Api.csproj"). */
+  reference: string;
+  /** "10.0" → net10.0. */
+  framework: string;
+  /** Test packages and their versions: the project's test project's, else xUnit's defaults. */
+  packages: Record<string, string>;
+}
+
+/** Versions for a solution without a test project. */
+export const CSHARP_TEST_PACKAGES: Record<string, string> = {
+  "Microsoft.NET.Test.Sdk": "17.14.1",
+  xunit: "2.9.3",
+  "xunit.runner.visualstudio": "3.1.4",
+};
+
+export function csharpChecksProject(project: CsharpChecksProject): string {
+  const packages = Object.entries(project.packages)
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([name, version]) => `    <PackageReference Include="${name}" Version="${version}" />`)
+    .join("\n");
+  return `<Project Sdk="Microsoft.NET.Sdk">
+  <!-- KnYC's checks (#134): a test project next to the solution, removed after each run. -->
+  <PropertyGroup>
+    <TargetFramework>net${project.framework}</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+  </PropertyGroup>
+  <ItemGroup>
+${packages}
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="${project.reference.replace(/\//g, "\\")}" />
+  </ItemGroup>
+</Project>
+`;
+}
+
+/** The command that runs a generated check, from its package folder: pytest for a Python one (#128), go test for a Go one (#132), dotnet test for a C# one (#134). */
 export function checkCommand(check: Pick<CandidateCheck, "file" | "root">): string {
   const root = check.root ?? ".";
   const file = root === "." ? check.file : check.file.slice(root.length + 1);
+  if (file.endsWith(".cs")) {
+    const dir = file.includes("/") ? file.slice(0, file.lastIndexOf("/")) : ".";
+    return `dotnet test ${dir === "." ? "" : `${dir}/`}${CSHARP_CHECKS_PROJECT} --filter FullyQualifiedName~${csharpNamespace(file)}.`;
+  }
   if (file.endsWith(".go")) {
     const dir = file.includes("/") ? file.slice(0, file.lastIndexOf("/")) : ".";
     return `go test -count=1 -run ${goSuffix(file)} ./${dir === "." ? "" : dir}`.replace(/\.\/$/, ".");
@@ -219,14 +326,17 @@ export function checkCommand(check: Pick<CandidateCheck, "file" | "root">): stri
 }
 
 /** Writes a check into the working copy and runs it in its package. */
-export async function runCandidate(host: Host, workDir: string, check: CandidateCheck, timeoutMs = 60_000, database?: Database): Promise<CheckOutcome> {
+export async function runCandidate(host: Host, workDir: string, check: CandidateCheck, timeoutMs?: number, database?: Database): Promise<CheckOutcome> {
+  // dotnet test restores and builds the checks' project first (#134).
+  timeoutMs ??= check.file.endsWith(".cs") ? 180_000 : 60_000;
   const path = joinPath(workDir, check.file);
+  for (const file of check.support ?? []) await host.writeFile(joinPath(workDir, file.path), file.code);
   await host.writeFile(path, check.code);
   const cwd = !check.root || check.root === "." ? workDir : joinPath(workDir, check.root);
   // PORT=0: a server started by the project's own entry point gets a free port, never a busy one.
   const outcome = await runCommand(host, cwd, checkCommand(check), { timeoutMs, env: { PORT: "0" }, ...(database ? { database } : {}) });
-  // Go (#132): a check left in its package would be compiled with the next one's.
-  if (check.file.endsWith(".go")) await host.remove(path);
+  // Go (#132), C# (#134): a check left in its package would be compiled with the next one's.
+  if (check.file.endsWith(".go") || check.file.endsWith(".cs")) await host.remove(path);
   return outcome;
 }
 

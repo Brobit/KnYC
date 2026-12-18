@@ -72,6 +72,7 @@ pub fn read_go_packages(walked: &Walk) -> Vec<Package> {
                 language: "go",
                 python_requires: None,
                 go_version: parsed.go,
+                dotnet_version: None,
             })
         })
         .collect()

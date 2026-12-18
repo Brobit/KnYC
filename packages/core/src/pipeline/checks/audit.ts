@@ -49,10 +49,27 @@ function auditGo(code: string): CheckAudit {
   return { kind: assertions > existenceOnly ? "behavior" : "trivial", assertions, existenceOnly };
 }
 
+/** An xUnit test class (#134): `[Fact]` / `[Theory]` methods asserting with Assert.*. */
+const XUNIT_TEST = /\[(?:Fact|Theory)\b/;
+const CS_ASSERT = /\bAssert\.(\w+)\s*(?:<[^>]*>)?\s*\(/g;
+// Assert.NotNull(x), Assert.IsType<T>(x), Assert.IsAssignableFrom…, Assert.True(x != null): only that something exists.
+const CS_EXISTENCE = /^(?:NotNull|IsType|IsAssignableFrom|IsNotType)$/;
+
+function auditCsharp(code: string): CheckAudit {
+  let assertions = 0;
+  let existenceOnly = 0;
+  for (const match of code.matchAll(CS_ASSERT)) {
+    assertions += 1;
+    if (CS_EXISTENCE.test(match[1]!) || (/^(?:True|False)$/.test(match[1]!) && /^\s*[\w.]+\s*[!=]=\s*null\s*\)/.test(code.slice(match.index! + match[0].length)))) existenceOnly += 1;
+  }
+  return { kind: assertions > existenceOnly ? "behavior" : "trivial", assertions, existenceOnly };
+}
+
 /** Counts assertions in a check file and how many only test that something exists. */
 export function auditCheck(code: string): CheckAudit {
   if (PYTEST_MODULE.test(code)) return auditPython(code);
   if (GO_TEST.test(code)) return auditGo(code);
+  if (XUNIT_TEST.test(code)) return auditCsharp(code);
   let assertions = 0;
   let existenceOnly = 0;
   for (const match of code.matchAll(ASSERTION)) {
@@ -87,9 +104,10 @@ const CONSTRUCTED = /\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*new\s+[A-Z]/
  * passes only if the learner names an internal field the same way). One message per problem,
  * phrased for the model; empty when the check is fine.
  */
-export function fragileCheck(code: string, language: "javascript" | "python" | "go" = "javascript"): string[] {
+export function fragileCheck(code: string, language: "javascript" | "python" | "go" | "csharp" = "javascript"): string[] {
   if (language === "python") return fragilePython(code);
   if (language === "go") return fragileGo(code);
+  if (language === "csharp") return fragileCsharp(code);
   const problems: string[] = [];
   if (LISTEN_FIXED.test(code) || (STARTS_PROGRAM.test(code) && PORT_LITERAL.test(code))) {
     problems.push("it uses a fixed port, which may be busy on the learner's machine: listen on port 0, or get a free port first and pass it through PORT");
@@ -120,6 +138,24 @@ function fragileGo(code: string): string[] {
     problems.push("it uses a fixed port, which may be busy on the learner's machine: call the handler in-process (httptest.NewRecorder) or start an httptest.NewServer");
   }
   if (GO_LONG_SLEEP.test(code)) problems.push("it sleeps for seconds: wait for what it needs instead, or keep sleeps under 2 seconds");
+  return problems;
+}
+
+// C# (#134): a server on a fixed port (UseUrls("http://localhost:5000"), a request to one), long
+// sleeps, and reflection into members the learner may name differently.
+const CS_FIXED_PORT = /["']https?:\/\/(?:localhost|127\.0\.0\.1|\*|\+|0\.0\.0\.0):[1-9]\d{1,4}\b|\bListen(?:Localhost|AnyIP)?\(\s*[1-9]\d{1,4}\s*\)|new\s+TcpListener\([^)]*,\s*[1-9]\d{1,4}\s*\)/;
+const CS_LONG_SLEEP = /\b(?:Thread\.Sleep|Task\.Delay)\(\s*(?:[3-9]\d{3}|\d{5,}|TimeSpan\.FromSeconds\(\s*(?:[3-9]|\d{2,})\s*\))/;
+const CS_REFLECTION = /\bBindingFlags\.NonPublic\b|\.GetField\(\s*"|\.GetProperty\(\s*"|\bInternalsVisibleTo\b/;
+
+function fragileCsharp(code: string): string[] {
+  const problems: string[] = [];
+  if (CS_FIXED_PORT.test(code)) {
+    problems.push("it uses a fixed port, which may be busy on the learner's machine: test the app in-process with WebApplicationFactory<Program> and its CreateClient()");
+  }
+  if (CS_LONG_SLEEP.test(code)) problems.push("it sleeps for seconds: wait for what it needs instead, or keep sleeps under 2 seconds");
+  if (CS_REFLECTION.test(code)) {
+    problems.push("it reads members by reflection, which the learner may name differently or keep private: only use the public API (constructors, methods, properties)");
+  }
   return problems;
 }
 

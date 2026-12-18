@@ -99,6 +99,23 @@ jobs:
       - run: go build ./...
       - run: go test ./...
 
+  golden-dotnet:
+    name: Golden repo (aspnet-notes)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: fixtures/golden/aspnet-notes
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+      - run: dotnet restore AspnetNotes.slnx
+      - name: dotnet format
+        run: dotnet format AspnetNotes.slnx --verify-no-changes --no-restore
+      - run: dotnet build AspnetNotes.slnx --no-restore
+      - run: dotnet test AspnetNotes.slnx --no-build
+
   rust:
     name: Rust (${{ matrix.os }})
     strategy:

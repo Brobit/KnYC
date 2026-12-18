@@ -12,4 +12,5 @@ pub mod python;
 pub mod report;
 pub mod run;
 pub mod stream;
+pub mod trx;
 pub mod ui;

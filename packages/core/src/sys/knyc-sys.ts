@@ -22,6 +22,8 @@ export const scanSchema = z.looseObject({
         /** "javascript" (package.json) or "python" (pyproject.toml / requirements.txt, #127). */
         language: z.string().optional(),
         devDependencies: z.record(z.string(), z.string()).optional(),
+        /** .NET (#134): the projects' highest target framework ("10.0"). */
+        dotnetVersion: z.string().optional(),
       }),
     )
     .default([]),
@@ -71,6 +73,8 @@ export const graphFileSchema = z.object({
   symbols: z.array(graphSymbolSchema),
   /** Table → the model that defines it, or "" for a migration's tables (#98, #99). */
   tables: z.record(z.string(), z.string()).optional(),
+  /** C# (#134): the file's namespace. */
+  namespace: z.string().optional(),
 });
 export type GraphFile = z.infer<typeof graphFileSchema>;
 

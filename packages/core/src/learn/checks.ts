@@ -179,9 +179,12 @@ export async function runStepChecks(input: RunStepChecksInput): Promise<CheckRun
   const copy = async (from: string, to: string) => {
     const top = to.includes("/") ? to.slice(0, to.indexOf("/")) : null;
     if (top && !madeDirs.has(top) && !(await files.exists(top))) madeDirs.add(top);
-    if (await files.exists(to)) {
-      if (!restore.has(to)) restore.set(to, await files.read(to));
-    } else copied.push(to);
+    // Copied for an earlier check (C#'s test project, #134): only written again.
+    if (!copied.includes(to)) {
+      if (await files.exists(to)) {
+        if (!restore.has(to)) restore.set(to, await files.read(to));
+      } else copied.push(to);
+    }
     await files.write(to, await files.read(from));
   };
   try {
@@ -217,6 +220,12 @@ export async function runStepChecks(input: RunStepChecksInput): Promise<CheckRun
         for (const file of spec.files) await copy(paths.checkFile(file), file);
         // PORT=0: a server started by the project's entry point gets a free port (as when proven).
         record(check, await run({ command: spec.command, root: spec.root, timeoutMs: check.timeoutMs, env: { PORT: "0" }, ...(spec.database ? { database: spec.database } : {}) }));
+        // Go (#132), C# (#134): a check's file is compiled with the package's (the test project's)
+        // others; one that doesn't compile yet mustn't fail the next check.
+        for (const file of spec.files.filter((f) => (f.endsWith(".go") || f.endsWith(".cs")) && copied.includes(f))) {
+          await files.remove(file).catch(() => {});
+          copied.splice(copied.indexOf(file), 1);
+        }
       } else if (spec.kind === "build") {
         record(check, await run({ command: spec.command, root: spec.root, timeoutMs: check.timeoutMs }));
       } else if (spec.kind === "docker" && input.runDocker) {

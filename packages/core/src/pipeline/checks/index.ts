@@ -29,7 +29,23 @@ import { databaseOf } from "../database.ts";
 import { scriptsFrom, workflowProblems } from "./workflow.ts";
 import { askForHttpChecks, describeHttpProblem, type HttpCandidate } from "./http.ts";
 import { askForUiChecks, describeUiProblem, uiCandidateFiles, type UiCandidate } from "./ui.ts";
-import { askForChecks, checkCommand, CHECKS_DIR, describeProblem, goCheckFile, prepareGoCheck, relativeImport, runCandidate, type CandidateCheck, type StepContext } from "./generated.ts";
+import {
+  askForChecks,
+  checkCommand,
+  CHECKS_DIR,
+  CSHARP_CHECKS_PROJECT,
+  CSHARP_TEST_PACKAGES,
+  csharpCheckFile,
+  csharpChecksProject,
+  describeProblem,
+  goCheckFile,
+  prepareCsharpCheck,
+  prepareGoCheck,
+  relativeImport,
+  runCandidate,
+  type CandidateCheck,
+  type StepContext,
+} from "./generated.ts";
 
 /** How a Python package's server runs when no profile says (#128): the scan's launcher reads PORT. */
 const PYTHON_RUN = { scripts: [], portEnv: "PORT", readyPaths: ["/"], port: 8000 };
@@ -209,25 +225,63 @@ export async function prepareChecks(
     // Go (#132): the check goes in the package of the step's first unit; other packages are
     // imported by their path in the module (one per folder).
     const go = language === "go" ? await goContext(step, tag, root, sources) : null;
+    const csharp = language === "csharp" ? await csharpContext(step, tag, root, checksDir, sources, pkg) : null;
     const ctx: StepContext = {
       step,
       diff: await git("diff", before, tag, "--", ...sources),
       importPaths: go
         ? go.importPaths
+        : csharp
+        ? csharp.importPaths
         : new Map(
             sources
               .filter((src) => !python || (src.endsWith(".py") && packageOf(roots, src) === root))
               .map((src) => [src, python ? pythonModule(inPackage(root, src)) : relativeImport(checksDir, compiledFromRoot(src))]),
           ),
       // pytest and a test client are dev dependencies, but checks need them (#128).
-      dependencies: [...Object.keys(pkg?.dependencies ?? {}), ...(python ? Object.keys(pkg?.devDependencies ?? {}) : [])],
+      dependencies: csharp ? Object.keys(csharp.packages) : [...Object.keys(pkg?.dependencies ?? {}), ...(python ? Object.keys(pkg?.devDependencies ?? {}) : [])],
       language,
       ...(go ? { goPackage: go.goPackage } : {}),
+      ...(csharp ? { csharpProject: csharp.project } : {}),
       exports: exportsAt(path.steps.indexOf(step), sources),
       context: await contextFor(tag, before, sources),
       profile,
     };
-    return { ctx, before, root, checksDir, language };
+    return { ctx, before, root, checksDir, language, csharpSupport: csharp?.support };
+  }
+
+  /**
+   * C# (#134): the checks are a test project of their own in the checks folder, referencing the
+   * project of the step's first unit, with the test packages of the solution's test projects.
+   */
+  async function csharpContext(step: Step, tag: string, root: string, checksDir: string, sources: string[], pkg: Scan["packages"][number] | undefined) {
+    const files = (await git("ls-tree", "-r", "--name-only", tag)).split("\n");
+    const unitFile = step.introduces.map((u) => u.unit.split("#")[0]!).find((f) => f.endsWith(".cs")) ?? sources.find((s) => s.endsWith(".cs")) ?? "";
+    const dirOf = (p: string) => (p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : "");
+    // The project whose folder holds the unit: the deepest one.
+    const csproj =
+      files
+        .filter((f) => f.endsWith(".csproj") && (dirOf(f) === "" || unitFile.startsWith(`${dirOf(f)}/`)))
+        .sort((a, b) => b.length - a.length)[0] ?? files.find((f) => f.endsWith(".csproj") && packageOf(roots, f) === root) ?? "";
+    const projectXml = csproj ? await git("show", `${tag}:${csproj}`).catch(() => "") : "";
+    const web = /Sdk\s*=\s*"Microsoft\.NET\.Sdk\.Web"/.test(projectXml);
+    const framework = pkg?.dotnetVersion ?? "10.0";
+    const tests = pkg?.devDependencies ?? {};
+    const packages: Record<string, string> = Object.keys(tests).some((name) => /^(?:xunit|xunit\.v3)$/.test(name)) ? { ...tests } : { ...CSHARP_TEST_PACKAGES };
+    if (web && !packages["Microsoft.AspNetCore.Mvc.Testing"]) packages["Microsoft.AspNetCore.Mvc.Testing"] = `${framework.split(".")[0]}.0.0`;
+    const importPaths = new Map<string, string>();
+    for (const src of sources) {
+      const ns = graphFiles.get(src)?.namespace;
+      if (src.endsWith(".cs") && ns) importPaths.set(src, ns);
+    }
+    const reference = relativeImport(inPackage(root, checksDir), inPackage(root, csproj)).replace(/^\.\//, "");
+    const name = csproj.slice(csproj.lastIndexOf("/") + 1).replace(/\.csproj$/, "");
+    return {
+      importPaths,
+      packages,
+      project: { name: name || "the project", web },
+      support: [{ path: `${checksDir}/${CSHARP_CHECKS_PROJECT}`, code: csharpChecksProject({ reference, framework, packages }) }],
+    };
   }
 
   /** Go (#132): the package a step's checks go in, and how the module's other packages are imported. */
@@ -452,7 +506,7 @@ export async function prepareChecks(
 
   /** Generated checks proven red → green for one step, and still green at the last step. */
   async function generatedFor(step: Step, tag: string, entry: StepChecks): Promise<CandidateCheck[]> {
-    const { ctx, before, root, checksDir, language } = await stepContextAt(step, tag);
+    const { ctx, before, root, checksDir, language, csharpSupport } = await stepContextAt(step, tag);
 
     let problems: string[] = [];
     let accepted: CandidateCheck[] = [];
@@ -484,6 +538,10 @@ export async function prepareChecks(
             const file = goCheckFile(root === "." ? dir : dir === "." ? root : `${root}/${dir}`, step.id, attempt + 1, i + 1);
             return { ...c, root, file, code: prepareGoCheck(c.code, file, ctx.goPackage.name) };
           }
+          if (language === "csharp") {
+            const file = csharpCheckFile(checksDir, step.id, attempt + 1, i + 1);
+            return { ...c, root, file, code: prepareCsharpCheck(c.code, file), ...(csharpSupport ? { support: csharpSupport } : {}) };
+          }
           return {
             ...c,
             root,
@@ -501,9 +559,10 @@ export async function prepareChecks(
         continue;
       }
 
-      // Go (#132): one at a time, as a check's file shares its package with the others'.
+      // Go (#132), C# (#134): one at a time, as a check's file shares its package (its test
+      // project) with the others'.
       const each = async <T,>(list: CandidateCheck[], run: (c: CandidateCheck, i: number) => Promise<T>): Promise<T[]> => {
-        if (language !== "go") return Promise.all(list.map(run));
+        if (language !== "go" && language !== "csharp") return Promise.all(list.map(run));
         const out: T[] = [];
         for (const [i, c] of list.entries()) out.push(await run(c, i));
         return out;
@@ -666,7 +725,11 @@ export async function prepareChecks(
     }
     for (const check of generated) {
       files.set(check.file, check.code);
-      add({ label: check.label, origin: "generated", timeoutMs: 60_000, validation: proven, spec: { kind: "test", root: check.root ?? ".", runner: "other", command: checkCommand(check), filter: [], files: [check.file], ...(database ? { database } : {}) } });
+      for (const file of check.support ?? []) files.set(file.path, file.code);
+      // dotnet test restores and builds the checks' project first (#134): slower.
+      const timeoutMs = check.file.endsWith(".cs") ? 180_000 : 60_000;
+      const specFiles = [...(check.support ?? []).map((f) => f.path), check.file];
+      add({ label: check.label, origin: "generated", timeoutMs, validation: proven, spec: { kind: "test", root: check.root ?? ".", runner: "other", command: checkCommand(check), filter: [], files: specFiles, ...(database ? { database } : {}) } });
     }
     for (const candidate of http?.candidates ?? []) {
       add({ label: candidate.label, origin: "generated", timeoutMs: 60_000, validation: proven, spec: { kind: "http", server: http!.server, requests: candidate.requests as Extract<Check["spec"], { kind: "http" }>["requests"] } });
