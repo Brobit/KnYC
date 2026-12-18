@@ -6,7 +6,7 @@
 import { Route } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { buildUnits, pathEstimate, projectTracks, splitByRules, unitsForTrack, type Job, type PathSize, type TrackId } from "@knyc/core";
+import { buildUnits, checkLanguageOf, pathEstimate, projectTracks, splitByRules, unitsForTrack, type Job, type PathSize, type TrackId } from "@knyc/core";
 import { TrackBadge } from "@/components/knyc/badges";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
@@ -146,7 +146,7 @@ export function ChoosePathScreen({
           <div className="flex items-center gap-4 rounded-[10px] border border-border bg-surface px-4 py-3">
             <label htmlFor="setup-as-step" className="flex min-w-0 flex-1 flex-col gap-0.5">
               <span className="text-[13px] text-text-primary">{t("choose.setup")}</span>
-              <span className="text-xs text-text-muted">{t("choose.setupDescription")}</span>
+              <span className="text-xs text-text-muted">{t(`choose.setupDescription.${checkLanguageOf(scan.packages[0])}`)}</span>
             </label>
             <Switch id="setup-as-step" checked={setupAsStep} onCheckedChange={setSetupAsStep} />
           </div>

@@ -47,4 +47,8 @@ for (const defaults of [monaco.typescript.typescriptDefaults, monaco.typescript.
   defaults.setEagerModelSync(true);
 }
 
+// .NET's project files are XML that Monaco doesn't know by extension (#136). Python (.py, .pyi), Go
+// and C# are highlighted by Monaco's own languages.
+monaco.languages.register({ id: "xml", extensions: [".csproj", ".fsproj", ".props", ".targets", ".slnx", ".nuspec"] });
+
 export { monaco };

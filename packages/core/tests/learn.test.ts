@@ -31,6 +31,7 @@ import {
   latestRuns,
   learningPath,
   lessonPrompt,
+  toolchainOf,
   MemoryHost,
   newAnalysisJob,
   pathPaths,
@@ -315,6 +316,29 @@ describe("lessons", () => {
     expect(prompt).toContain(`- ${PATH.steps[0]!.id} ${PATH.steps[0]!.title} (done)`);
     expect(prompt).toContain("+export function loadConfig() {}");
     expect(prompt).toContain("Never paste the original's code");
+  });
+
+  it("tells the first lesson how to get started with the project's own toolchain (#136)", () => {
+    const scan = (language: string, toolchain: { id: string; required: string }, commands: Record<string, string>) => ({
+      packages: [{ language }],
+      commands: [commands],
+      toolchains: [toolchain],
+    });
+    const dotnet = toolchainOf(scan("csharp", { id: "dotnet", required: "10.0" }, { install: "dotnet restore App.slnx", test: "dotnet test App.slnx", run: "dotnet run" }));
+    expect(dotnet).toEqual({ name: ".NET SDK 10.0", install: "dotnet restore App.slnx", test: "dotnet test App.slnx" });
+    expect(toolchainOf(scan("python", { id: "python", required: ">=3.12" }, { test: "python -m pytest" }))).toEqual({ name: "Python 3.12", test: "python -m pytest" });
+    expect(toolchainOf(scan("go", { id: "go", required: "1.26" }, {}))).toEqual({ name: "Go 1.26" });
+    expect(toolchainOf(scan("typescript", { id: "node", required: ">=22" }, { install: "npm ci" }))).toEqual({ name: "Node.js 22", install: "npm ci" });
+    expect(toolchainOf({ packages: [], commands: [], toolchains: [] })).toBeUndefined();
+
+    const first = lessonPrompt({ ...input, stepId: PATH.steps[0]!.id, toolchain: dotnet! });
+    expect(first).toContain("Toolchain: .NET SDK 10.0; installs with `dotnet restore App.slnx`; tests run with `dotnet test App.slnx`");
+    expect(first).toContain('"**Before you start**" paragraph: install .NET SDK 10.0 if it isn\'t installed yet, then `dotnet restore App.slnx` installs the dependencies, and `dotnet test App.slnx` runs the tests.');
+    expect(first).toContain("no npm for a Python, Go or C# project");
+    // Later steps know the toolchain but don't repeat the setup.
+    const later = lessonPrompt({ ...input, toolchain: dotnet! });
+    expect(later).toContain("Toolchain: .NET SDK 10.0");
+    expect(later).not.toContain("Before you start");
   });
 
   it("shows the model the step's checks and asks for what they expect (#66)", () => {

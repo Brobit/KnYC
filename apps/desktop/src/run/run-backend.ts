@@ -9,6 +9,11 @@ export interface ProjectCommand {
   command: string;
 }
 
+/** A command as the panel shows it (#136): KnYC's inline Python programs (`python -c "import …"`, a
+ * build that imports every module, a start that migrates first) read as `python -c …`; the full
+ * command is in the tooltip. */
+export const shortCommand = (command: string) => (/^python3? -c "/.test(command) ? command.replace(/ -c ".*$/s, " -c …") : command);
+
 export interface PackageCommands {
   root: string;
   name: string | null;

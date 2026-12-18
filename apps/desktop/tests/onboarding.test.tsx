@@ -84,7 +84,7 @@ describe("Onboarding", () => {
     expect(within(git).getByText("Not found")).toBeInTheDocument();
     await user.click(within(git).getByRole("button", { name: "Install Git" }));
     expect(open).toHaveBeenCalledWith("https://git-scm.com/downloads", "_blank", "noopener");
-    const later = screen.getByRole("list", { name: "Later stacks (not needed yet)" });
+    const later = screen.getByRole("list", { name: "For some projects" });
     expect(within(later).getAllByRole("listitem").map((li) => li.getAttribute("aria-label"))).toEqual(["Docker", "Python", "Go", ".NET"]);
 
     // The last card has no "Set up later": its button finishes.

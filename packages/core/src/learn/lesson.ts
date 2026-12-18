@@ -53,6 +53,36 @@ export interface LessonInput {
   checks?: CheckSource[];
   /** The project's framework profile: architecture notes worth explaining (#85). */
   profile?: Profile;
+  /** What the project runs on and its commands (#136): the first lesson says how to get started. */
+  toolchain?: Toolchain;
+}
+
+/** The project's toolchain as the learner meets it: "Python 3.12", `pip install -e ".[dev]"`, `pytest`. */
+export interface Toolchain {
+  /** "Node.js 22", "Python 3.12", "Go 1.26", ".NET SDK 10.0". */
+  name: string;
+  install?: string;
+  test?: string;
+}
+
+const TOOLCHAIN_NAMES: Record<string, string> = { node: "Node.js", python: "Python", go: "Go", dotnet: ".NET SDK" };
+
+/** The first package's toolchain and commands, from the scan (#136); undefined without a package. */
+export function toolchainOf(scan: {
+  packages: { language?: string }[];
+  commands: { install?: string | null; test?: string | null }[];
+  toolchains: { id: string; required: string }[];
+}): Toolchain | undefined {
+  const pkg = scan.packages[0];
+  if (!pkg) return undefined;
+  const id = pkg.language === "python" ? "python" : pkg.language === "go" ? "go" : pkg.language === "csharp" ? "dotnet" : "node";
+  const version = scan.toolchains.find((t) => t.id === id)?.required.replace(/^[^\d]*/, "");
+  const commands = scan.commands[0];
+  return {
+    name: `${TOOLCHAIN_NAMES[id]}${version ? ` ${version}` : ""}`,
+    ...(commands?.install ? { install: commands.install } : {}),
+    ...(commands?.test ? { test: commands.test } : {}),
+  };
 }
 
 const TEST_TITLE = /\b(?:it|test)\s*\(\s*(["'`])(.+?)\1/g;
@@ -137,7 +167,11 @@ ${path.steps
 # This step: ${step.id} "${step.title}"${milestone ? ` (milestone "${milestone.title}": ${milestone.summary})` : ""}
 Goal: ${step.goal}
 Concepts: ${step.concepts.join(", ") || "-"}
-Files: ${[...files].join(", ")}${languageLabel(files) ? `\nLanguage: ${languageLabel(files)}` : ""}
+Files: ${[...files].join(", ")}${languageLabel(files) ? `\nLanguage: ${languageLabel(files)}` : ""}${
+    input.toolchain
+      ? `\nToolchain: ${input.toolchain.name}${input.toolchain.install ? `; installs with \`${input.toolchain.install}\`` : ""}${input.toolchain.test ? `; tests run with \`${input.toolchain.test}\`` : ""}`
+      : ""
+  }
 ${roles.map((f) => `- ${f.path}: ${f.role}. ${f.summary}`).join("\n")}
 
 # The original's change for this step (for you only)
@@ -157,10 +191,14 @@ export function lessonPrompt(input: LessonInput): string {
   return `${stepContext(input)}
 
 Write the lesson as JSON:
-- "explanation": Markdown, 150 to 350 words, talking to the learner ("you"). Say what to build and why, which files to create or change, and what each piece must do. Use the exact names of exported functions, classes, routes and files from the change, since the checks call them. Explain the concepts the step introduces in a sentence or two each.
+- "explanation": Markdown, 150 to 350 words, talking to the learner ("you"). Say what to build and why, which files to create or change, and what each piece must do. Use the exact names of the functions, classes, methods, routes and files from the change, since the checks call them. Write in the project's language and its conventions: any example, name or command is in that language and its toolchain's, never another's (no npm for a Python, Go or C# project). Explain the concepts the step introduces in a sentence or two each.
 - End the explanation with a "**What the checks expect**" list: every contract the checks rely on that the learner can't guess from the goal. Exact signatures and parameter order, constructor parameters (a clock or a store passed in), status codes, exact response bodies, text the checks read from the output, environment variables. Say what, not how: never the step's logic.
 - Never paste the original's code or a near copy of it. A snippet of at most 3 lines is fine only to show how a library API is called, never the step's own logic.
-- "architectureNote": one sentence on where this code fits ("Used by …", "Called from …").`;
+${
+    input.path.steps[0]?.id === input.stepId && input.toolchain
+      ? `- This is the learner's first step: start the explanation with a short "**Before you start**" paragraph: install ${input.toolchain.name} if it isn't installed yet${input.toolchain.install ? `, then \`${input.toolchain.install}\` installs the dependencies` : ""}${input.toolchain.test ? `, and \`${input.toolchain.test}\` runs the tests` : ""}. The terminal and the Run panel run these commands.\n`
+      : ""
+  }- "architectureNote": one sentence on where this code fits ("Used by …", "Called from …").`;
 }
 
 export async function generateLesson(client: AiClient, input: LessonInput, options: { model: ModelRef; now?: Date }): Promise<Lesson> {

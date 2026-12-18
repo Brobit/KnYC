@@ -95,8 +95,8 @@
         "local": "On this computer",
         "docker": "In Docker"
       },
-      "localHint": "Uses the Node.js installed here, like your own terminal.",
-      "dockerHint": "Every check runs in a Node.js container with your workspace mounted: no local Node.js needed.",
+      "localHint": "Uses the toolchain installed here (Node.js, Python, Go or .NET), like your own terminal.",
+      "dockerHint": "Every check runs in a container with the project's toolchain and your workspace mounted: nothing to install here.",
       "docker": "Docker",
       "dockerNeeded": "Docker mode needs Docker, installed and running.",
       "status": {
@@ -369,7 +369,7 @@
     "commands": "Commands",
     "reload": "Find commands again",
     "loading": "Looking for commands…",
-    "none": "No package.json with commands in this folder.",
+    "none": "No project with commands in this folder (package.json, pyproject.toml, go.mod or a .csproj).",
     "scanFailed": "Could not read the project: {{detail}}",
     "pick": "Run a command to see its output here.",
     "start": "Run",
@@ -474,8 +474,8 @@
       "install": "Install",
       "installNamed": "Install {{name}}",
       "needed": "Needed now",
-      "laterTitle": "Later stacks (not needed yet)",
-      "notBlocking": "Nothing here blocks you: each project is checked again when you import it.",
+      "laterTitle": "For some projects",
+      "notBlocking": "Python, Go and .NET are only needed for projects written in them, and Docker for checks run in Docker. Each project is checked again when you import it.",
       "notRunning": "{{version}}, not running: start Docker",
       "notNeeded": "Not needed: checks run in Docker"
     }
@@ -689,7 +689,12 @@
     },
     "options": "Options",
     "setup": "Teach project setup as the first step",
-    "setupDescription": "package.json, tsconfig, build and test tools. Off = provided.",
+    "setupDescription": {
+      "javascript": "package.json, tsconfig, build and test tools. Off = provided.",
+      "python": "pyproject.toml, dependencies, pytest settings. Off = provided.",
+      "go": "go.mod and go.sum, the module and its dependencies. Off = provided.",
+      "csharp": "The solution and .csproj files, NuGet packages, the test project's settings. Off = provided."
+    },
     "yourPath": "Your path",
     "steps": "Steps",
     "stepsValue_one": "~{{count}} step",
