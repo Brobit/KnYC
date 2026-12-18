@@ -10,6 +10,10 @@ import {
   csharpChecksProject,
   dockerImageFor,
   dotnetEntryGuard,
+  extractContracts,
+  profileFor,
+  profileForTrack,
+  trackOf,
   isCsharpEntry,
   fragileCheck,
   prepareCsharpCheck,
@@ -181,3 +185,69 @@ public class NoteInputTests
 });
 
 const check = () => csharpCheckFile(".knyc-checks", "s05", 1, 1);
+
+describe("ASP.NET Core and EF Core profiles (#135)", () => {
+  it("places the app's files and EF Core's, and runs the app on its port", () => {
+    const backend = profileForTrack(["aspnetcore 10.0", "efcore 10.0.16"], "backend");
+    const database = profileForTrack(["aspnetcore 10.0", "efcore 10.0.16"], "database");
+    expect(profileFor(["aspnetcore 10.0", "efcore 10.0.16"]).id).toBe("aspnetcore");
+    expect(backend).toMatchObject({ id: "aspnetcore", kind: "backend", run: { portEnv: "ASPNETCORE_HTTP_PORTS", readyPaths: ["/health", "/"], port: 5000 } });
+    expect(database).toMatchObject({ id: "efcore", kind: "database" });
+    expect(backend.check.hints.join(" ")).toContain("WebApplicationFactory<Program>");
+    expect(database.check.recipe).toContain("db.Database.Migrate();");
+    const paths = ["Notes.Api.csproj", "appsettings.json", "Program.cs", "Endpoints/NoteEndpoints.cs", "Data/NotesDbContext.cs", "Infrastructure/ShopDbContext.cs", "Migrations/20261218124818_Initial.cs", "Dockerfile"];
+    expect(Object.fromEntries(paths.map((p) => [p, trackOf(backend, p)]))).toEqual({
+      "Notes.Api.csproj": "setup",
+      "appsettings.json": "setup",
+      "Program.cs": "backend",
+      "Endpoints/NoteEndpoints.cs": "backend",
+      "Data/NotesDbContext.cs": "database",
+      "Infrastructure/ShopDbContext.cs": "database",
+      "Migrations/20261218124818_Initial.cs": "database",
+      Dockerfile: "deployment",
+    });
+  });
+
+  it("gives the check writer the recipe in the checks' language", () => {
+    const ctx = {
+      step: { id: "s05", title: "Store notes", goal: "EfNoteStore keeps notes" },
+      diff: "",
+      importPaths: new Map(),
+      dependencies: [],
+      exports: new Map(),
+      context: new Map(),
+      language: "csharp",
+      profile: profileForTrack(["aspnetcore", "efcore"], "database"),
+    } as unknown as StepContext;
+    expect(checksPrompt(ctx)).toContain("```csharp\nusing Microsoft.EntityFrameworkCore;");
+    // SQLAlchemy's (Python) is given too now.
+    const python = { ...ctx, language: "python", profile: profileForTrack(["flask", "sqlalchemy"], "database") } as unknown as StepContext;
+    expect(checksPrompt(python)).toContain("```python\nfrom alembic import command");
+  });
+
+  it("reads minimal API routes with their groups, controller actions, configuration and EF tables", () => {
+    const sources = new Map([
+      [
+        "Endpoints/NoteEndpoints.cs",
+        'var notes = app.MapGroup("/notes");\nnotes.MapGet("/", List);\nnotes.MapGet("/{id:int}", Get);\nvar tags = notes.MapGroup("tags/");\ntags.MapPost("", Tag);\napp.MapGet("/health", () => "ok");\n',
+      ],
+      ["Controllers/OrdersController.cs", '[ApiController]\n[Route("api/[controller]")]\npublic class OrdersController : ControllerBase\n{\n    [HttpGet]\n    public IActionResult List() => Ok();\n    [HttpPost("{id}/pay")]\n    public IActionResult Pay(int id) => Ok();\n}\n'],
+      ["Program.cs", 'var url = builder.Configuration["Shop:Url"];\nvar cs = builder.Configuration.GetConnectionString("Notes");\nvar key = Environment.GetEnvironmentVariable("SHOP_KEY");\n'],
+      ["Migrations/1_Initial.cs", 'migrationBuilder.CreateTable(\n    name: "Notes",\n    columns: table => new\n    {\n        Id = table.Column<int>(type: "INTEGER", nullable: false),\n        Title = table.Column<string>(type: "TEXT", nullable: false)\n    },\n    constraints: table => { });\n'],
+      ["Migrations/2_Tags.cs", 'migrationBuilder.AddColumn<string>(\n    name: "Tags",\n    table: "Notes",\n    type: "TEXT");\n'],
+    ]);
+    const files = Object.fromEntries([...sources.keys()].map((p) => [p, p.startsWith("Migrations/") ? ("database" as const) : ("backend" as const)]));
+    expect(extractContracts(sources, { files, leftovers: [], contracts: [] }).map((c) => c.contract)).toEqual([
+      { kind: "http", method: "GET", path: "/notes" },
+      { kind: "http", method: "GET", path: "/notes/{id:int}" },
+      { kind: "http", method: "POST", path: "/notes/tags" },
+      { kind: "http", method: "GET", path: "/health" },
+      { kind: "http", method: "GET", path: "/api/orders" },
+      { kind: "http", method: "POST", path: "/api/orders/{id}/pay" },
+      { kind: "env", name: "Shop:Url" },
+      { kind: "env", name: "ConnectionStrings:Notes" },
+      { kind: "env", name: "SHOP_KEY" },
+      { kind: "db-table", name: "Notes", columns: ["Id", "Title", "Tags"] },
+    ]);
+  });
+});

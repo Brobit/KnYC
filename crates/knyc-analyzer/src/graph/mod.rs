@@ -142,6 +142,8 @@ pub fn from_walk(walked: &Walk) -> anyhow::Result<Graph> {
 
     let mut files = Vec::new();
     let mut csharp_bases: HashMap<String, BTreeMap<String, Vec<String>>> = HashMap::new();
+    // EF Core (#135): each DbContext file's DbSet<Entity> Table.
+    let mut db_sets: Vec<(String, Vec<(String, String)>)> = Vec::new();
     for file in walked.ai_files() {
         let Some(lang) = Lang::from_path(&file.path) else {
             continue;
@@ -195,6 +197,14 @@ pub fn from_walk(walked: &Walk) -> anyhow::Result<Graph> {
                 } else {
                     django
                 }
+            }
+            // EF Core (#135): migrations, and entities with [Table]; a DbContext's DbSets below.
+            Lang::CSharp => {
+                let sets = schema::ef_db_sets(&source);
+                if !sets.is_empty() {
+                    db_sets.push((file.path.clone(), sets));
+                }
+                schema::csharp_tables(&source)
             }
             _ => tables,
         };
@@ -257,9 +267,10 @@ pub fn from_walk(walked: &Walk) -> anyhow::Result<Graph> {
         }
     }
     csharp_files(&mut files, &csharp_bases);
+    let contexts = ef_entities(&mut files, &db_sets);
 
     let mut symbol_edges = symbol_edges(&files);
-    let (database_files, database_symbols) = database_edges(&files, &symbol_edges);
+    let (database_files, database_symbols) = database_edges(&files, &symbol_edges, &contexts);
     symbol_edges.extend(database_symbols);
     symbol_edges.sort();
     symbol_edges.dedup();
@@ -921,9 +932,44 @@ fn method_home<'a>(
 /// runs against that table. Models are Prisma models, Drizzle tables and TypeORM entities; a
 /// Prisma model is used through the client's accessor (`db.book.findMany`), the others through
 /// imports (already symbol edges). Returns file edges (for layers) and symbol edges (unit ids).
+/// EF Core (#135): a DbContext's `DbSet<T> Name` maps entity T, in its own file, to a table.
+/// Returns the DbContext files: they hold the schema, and don't query it.
+fn ef_entities(
+    files: &mut [FileNode],
+    db_sets: &[(String, Vec<(String, String)>)],
+) -> BTreeSet<String> {
+    let mut contexts = BTreeSet::new();
+    for (context, sets) in db_sets {
+        contexts.insert(context.clone());
+        for (entity, table) in sets {
+            let declaring = files.iter_mut().find(|f| {
+                f.language == "csharp"
+                    && !f.test
+                    && f.symbols
+                        .iter()
+                        .any(|s| s.name == *entity && s.kind == parse::SymbolKind::Class)
+            });
+            if let Some(file) = declaring {
+                file.tables
+                    .entry(table.clone())
+                    .or_insert_with(|| entity.clone());
+            }
+        }
+    }
+    contexts
+}
+
+/// An EF Core migration's designer file (`20261218_Initial.Designer.cs`): the other half of the
+/// migration's partial class (its id and target model). The two are taught together.
+fn ef_designer_of(path: &str) -> Option<String> {
+    path.strip_suffix(".Designer.cs")
+        .map(|base| format!("{base}.cs"))
+}
+
 fn database_edges(
     files: &[FileNode],
     code_edges: &[(String, String)],
+    contexts: &BTreeSet<String>,
 ) -> (Vec<Edge>, Vec<(String, String)>) {
     let mut file_edges = Vec::new();
     let mut symbol_edges = Vec::new();
@@ -961,6 +1007,7 @@ fn database_edges(
         .iter()
         .filter(|f| {
             !f.test
+                && ef_designer_of(&f.path).is_none()
                 && !f.tables.is_empty()
                 && f.tables.values().all(String::is_empty)
                 && (f.language == "sql"
@@ -1004,6 +1051,19 @@ fn database_edges(
         }
     }
 
+    // EF Core (#135): a migration and its designer file need each other (one partial class).
+    let migration_paths: BTreeSet<&str> = migrations.iter().map(|m| m.path.as_str()).collect();
+    let mut designers = Vec::new();
+    for file in files.iter().filter(|f| !f.test) {
+        if let Some(base) =
+            ef_designer_of(&file.path).filter(|b| migration_paths.contains(b.as_str()))
+        {
+            link(&file.path, file.path.clone(), &base, base.clone());
+            link(&base, base.clone(), &file.path, file.path.clone());
+            designers.push(file.path.as_str());
+        }
+    }
+
     // Model ids → their table; files that hold models or migrations don't query them.
     let tables_of: HashMap<String, &str> = models
         .iter()
@@ -1013,6 +1073,8 @@ fn database_edges(
         .values()
         .map(|(file, _)| *file)
         .chain(migrations.iter().map(|m| m.path.as_str()))
+        .chain(designers)
+        .chain(contexts.iter().map(String::as_str))
         .collect();
     let in_schema = |id: &str| schema_files.contains(id.split('#').next().unwrap_or(id));
 
@@ -1038,7 +1100,9 @@ fn database_edges(
     }
     for (from, to) in code_edges.iter().filter(|(from, _)| !in_schema(from)) {
         let from_file = from.split('#').next().unwrap_or(from);
-        let migrations = if from_file.ends_with(".py") {
+        // EF Core (#135) too: Migrate() refuses a model ahead of the migrations (the snapshot,
+        // which comes last, holds the whole model).
+        let migrations = if from_file.ends_with(".py") || from_file.ends_with(".cs") {
             &last_migration
         } else {
             &first_migration

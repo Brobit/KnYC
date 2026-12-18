@@ -192,7 +192,10 @@ pub fn dotnet_commands(walked: &Walk, package: &Package) -> Commands {
             } else {
                 only.path[package.root.len() + 1..].to_string()
             };
-            Some(format!("dotnet run --project {relative}"))
+            // No launch profile: launchSettings.json's URLs would win over the port KnYC gives (#135).
+            Some(format!(
+                "dotnet run --no-launch-profile --project {relative}"
+            ))
         }
         _ => None,
     };
