@@ -24,6 +24,8 @@ pub enum Lang {
     Yaml,
     /// Python (#126): imports are module paths ("app.models", ".models"), resolved by the graph.
     Python,
+    /// Go (#132): imports are package paths, resolved to a folder through go.mod by the graph.
+    Go,
 }
 
 impl Lang {
@@ -48,6 +50,7 @@ impl Lang {
             "vue" => Some(Self::Vue),
             "sql" => Some(Self::Sql),
             "py" => Some(Self::Python),
+            "go" => Some(Self::Go),
             _ => None,
         }
     }
@@ -62,6 +65,7 @@ impl Lang {
             Self::Vue => "vue",
             Self::Yaml => "yaml",
             Self::Python => "python",
+            Self::Go => "go",
         }
     }
 }
@@ -131,6 +135,10 @@ pub struct ParsedFile {
     /// Database tables, lower-cased (#98): a Prisma schema's table → model, the tables a SQL file
     /// creates or changes (→ empty).
     pub tables: BTreeMap<String, String>,
+    /// Go (#132): the package clause's name ("notes", "main", "notes_test").
+    pub package: Option<String>,
+    /// Go (#132): the methods the file's interfaces declare, which a type may have to implement.
+    pub interface_methods: BTreeSet<String>,
 }
 
 pub fn parse(lang: Lang, source: &str) -> anyhow::Result<ParsedFile> {
@@ -145,6 +153,7 @@ pub fn parse(lang: Lang, source: &str) -> anyhow::Result<ParsedFile> {
         Lang::Vue => return parse_vue(source),
         Lang::Yaml => return Ok(super::deploy::parse_yaml(source)),
         Lang::Python => return super::python::parse_python(source),
+        Lang::Go => return super::go::parse_go(source),
     };
     parser.set_language(&language)?;
     let tree = parser

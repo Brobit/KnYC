@@ -37,9 +37,22 @@ function auditPython(code: string): CheckAudit {
   return { kind: assertions > existenceOnly ? "behavior" : "trivial", assertions, existenceOnly };
 }
 
+/** A Go test file (#132): `func TestX(t *testing.T)`; it asserts with t.Error and t.Fatal. */
+const GO_TEST = /^func\s+Test\w*\s*\(\s*\w+\s+\*testing\.T\s*\)/m;
+const GO_ASSERT = /\b\w+\.(?:Errorf?|Fatalf?|Fail(?:Now)?)\(/g;
+// if x == nil { t.Fatal… } / if err != nil { t.Fatal(err) }: only that something exists, or setup.
+const GO_NIL_ONLY = /\bif\s+[\w.]+\s*[!=]=\s*nil\s*\{\s*\w+\.(?:Errorf?|Fatalf?)\(/g;
+
+function auditGo(code: string): CheckAudit {
+  const assertions = [...code.matchAll(GO_ASSERT)].length;
+  const existenceOnly = [...code.matchAll(GO_NIL_ONLY)].length;
+  return { kind: assertions > existenceOnly ? "behavior" : "trivial", assertions, existenceOnly };
+}
+
 /** Counts assertions in a check file and how many only test that something exists. */
 export function auditCheck(code: string): CheckAudit {
   if (PYTEST_MODULE.test(code)) return auditPython(code);
+  if (GO_TEST.test(code)) return auditGo(code);
   let assertions = 0;
   let existenceOnly = 0;
   for (const match of code.matchAll(ASSERTION)) {
@@ -74,8 +87,9 @@ const CONSTRUCTED = /\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*new\s+[A-Z]/
  * passes only if the learner names an internal field the same way). One message per problem,
  * phrased for the model; empty when the check is fine.
  */
-export function fragileCheck(code: string, language: "javascript" | "python" = "javascript"): string[] {
+export function fragileCheck(code: string, language: "javascript" | "python" | "go" = "javascript"): string[] {
   if (language === "python") return fragilePython(code);
+  if (language === "go") return fragileGo(code);
   const problems: string[] = [];
   if (LISTEN_FIXED.test(code) || (STARTS_PROGRAM.test(code) && PORT_LITERAL.test(code))) {
     problems.push("it uses a fixed port, which may be busy on the learner's machine: listen on port 0, or get a free port first and pass it through PORT");
@@ -94,6 +108,20 @@ export function fragileCheck(code: string, language: "javascript" | "python" = "
 // to one, and attributes set on an object the check made (`store._now = …`).
 const PY_FIXED_PORT = /\bport\s*=\s*\d{2,5}\b|["']https?:\/\/(?:localhost|127\.0\.0\.1):\d{2,5}\b|\.bind\(\s*\(\s*["'][^"']*["']\s*,\s*[1-9]\d{1,4}\s*\)/;
 const PY_CONSTRUCTED = /^\s*([A-Za-z_]\w*)\s*=\s*[A-Z]\w*\(/gm;
+
+// Go (#132): a server on a fixed port (ListenAndServe(":8080"), net.Listen("tcp", ":8080")), a
+// request to one, and long sleeps.
+const GO_FIXED_PORT = /\b(?:ListenAndServe|Listen)\(\s*(?:"tcp",\s*)?"[^"]*:[1-9]\d{1,4}"|"https?:\/\/(?:localhost|127\.0\.0\.1):\d{2,5}\b/;
+const GO_LONG_SLEEP = /time\.Sleep\(\s*(?:[3-9]|\d{2,})\s*\*\s*time\.Second/;
+
+function fragileGo(code: string): string[] {
+  const problems: string[] = [];
+  if (GO_FIXED_PORT.test(code)) {
+    problems.push("it uses a fixed port, which may be busy on the learner's machine: call the handler in-process (httptest.NewRecorder) or start an httptest.NewServer");
+  }
+  if (GO_LONG_SLEEP.test(code)) problems.push("it sleeps for seconds: wait for what it needs instead, or keep sleeps under 2 seconds");
+  return problems;
+}
 
 function fragilePython(code: string): string[] {
   const problems: string[] = [];

@@ -1,6 +1,7 @@
 // Stage ⑧, part 2 (design/02): checks written by the AI for steps the project's tests don't
 // cover. They use Node's built-in test runner on the compiled code, so they need no extra
-// dependency; in a Python project, pytest on the source modules (#128). Each one must fail
+// dependency; in a Python project, pytest on the source modules (#128); in a Go module, a
+// `_test.go` file in the package it tests (#132). Each one must fail
 // before its step, pass at its step, and pass at the last step.
 
 import { z } from "zod";
@@ -24,14 +25,20 @@ export const PYTHON_CHECKS_SYSTEM = `You write automated checks for KnYC, an app
 A check proves that one step is done: it must FAIL on the code before the step and PASS on the code after it.
 The project is written in Python: write small, deterministic pytest tests. Only test behavior the step adds.`;
 
-export const checksSystem = (language: CheckLanguage = "javascript") => (language === "python" ? PYTHON_CHECKS_SYSTEM : CHECKS_SYSTEM);
+/** The same for a Go module (#132): go test. */
+export const GO_CHECKS_SYSTEM = `You write automated checks for KnYC, an app that teaches a codebase by having learners rebuild it step by step.
+A check proves that one step is done: it must FAIL on the code before the step and PASS on the code after it.
+The project is written in Go: write small, deterministic tests with the standard testing package. Only test behavior the step adds.`;
+
+export const checksSystem = (language: CheckLanguage = "javascript") =>
+  language === "python" ? PYTHON_CHECKS_SYSTEM : language === "go" ? GO_CHECKS_SYSTEM : CHECKS_SYSTEM;
 
 export const generatedAnswer = z.object({
   checks: z
     .array(
       z.object({
         label: z.string().min(5).max(80).describe("Shown to the learner: 'POST /notes returns 201'"),
-        code: z.string().min(20).describe("A complete test file: ESM with node:test and node:assert/strict, or a pytest module in a Python project"),
+        code: z.string().min(20).describe("A complete test file: ESM with node:test and node:assert/strict, a pytest module in a Python project, or a Go _test.go file in a Go module"),
       }),
     )
     .max(3)
@@ -60,10 +67,32 @@ export interface StepContext {
   profile?: Profile;
   /** What the checks are written in (#128); JavaScript by default. */
   language?: CheckLanguage;
+  /** Go (#132): the package the checks go in (its folder in the module, and its name). */
+  goPackage?: { dir: string; name: string };
 }
 
 /** The rules for a check file, per language. */
 function fileRules(ctx: StepContext): string {
+  if (ctx.language === "go") {
+    const pkg = ctx.goPackage ?? { dir: ".", name: "main" };
+    return `Rules for each check file:
+- A Go test file in package \`${pkg.name}\` (folder ${pkg.dir === "." ? "the module's root" : pkg.dir}), run with \`go test\` there: it starts
+  with \`package ${pkg.name}\`, and its tests are \`func TestXxx(t *testing.T)\`. Being in the package, it calls its unexported
+  functions and methods directly; give it no other helpers' names than its own.
+- Use only the standard library (testing, net/http/httptest, encoding/json, strings, errors…) and these modules if useful:
+  ${ctx.dependencies.join(", ") || "none"}.
+- Import the project's other packages with exactly these paths:
+${[...ctx.importPaths].map(([src, path]) => `  - ${src} → "${path}"`).join("\n") || "  (none)"}
+- Before this step, the functions or types it adds don't exist: the check must fail then (a compile error is fine).
+- Test behavior: call the code and compare what it returns or does with t.Fatalf / t.Errorf ("got …, want …"). A check
+  that only refers to a function, or only checks that something isn't nil, proves nothing. If the step only adds
+  types or nothing callable, return no checks and say why.
+- Use only what the code offers: exported names, the package's functions and methods, struct fields the step's code
+  sets itself. Never set a field the learner may name differently to control the code (a clock, a counter).
+- HTTP handlers: call them in-process with httptest.NewRecorder and httptest.NewRequest, or start an httptest.NewServer;
+  never listen on a fixed port.
+- No sleeps longer than 2 seconds, no network access outside localhost, no files written outside t.TempDir().`;
+  }
   if (ctx.language === "python") {
     return `Rules for each check file:
 - A pytest module, run with \`python -m pytest <file>\` from the project root (the project's folder is importable). Name the
@@ -102,7 +131,8 @@ ${[...ctx.importPaths].map(([src, spec]) => `  - ${src} → "${spec}"`).join("\n
 }
 
 export function checksPrompt(ctx: StepContext, problems: string[] = []): string {
-  return `Step ${ctx.step.id}: ${ctx.step.title}${ctx.language === "python" ? "\nLanguage: Python (write the checks with pytest)" : ""}
+  const language = ctx.language === "python" ? "\nLanguage: Python (write the checks with pytest)" : ctx.language === "go" ? "\nLanguage: Go (write the checks with go test)" : "";
+  return `Step ${ctx.step.id}: ${ctx.step.title}${language}
 Goal: ${ctx.step.goal}
 
 The code this step adds (diff from the previous step):
@@ -120,7 +150,7 @@ ${
     ? `
 How steps of ${ctx.profile.kind === "generic" ? "projects like this one" : `${ctx.profile.label} projects`} are usually checked:
 ${ctx.profile.check.hints.map((h) => `- ${h}`).join("\n")}
-${ctx.profile.check.recipe && ctx.language !== "python" ? `\nCode that works for this, to copy into a check:\n\`\`\`js\n${ctx.profile.check.recipe}\n\`\`\`\n` : ""}`
+${ctx.profile.check.recipe && (ctx.language ?? "javascript") === "javascript" ? `\nCode that works for this, to copy into a check:\n\`\`\`js\n${ctx.profile.check.recipe}\n\`\`\`\n` : ""}`
     : ""
 }
 ${fileRules(ctx)}
@@ -143,19 +173,61 @@ export interface CandidateCheck {
   root?: string;
 }
 
-/** The command that runs a generated check, from its package folder: pytest for a Python one (#128). */
+/** Go (#132): a generated check's file in its package folder, and the suffix its names get. */
+export const goCheckFile = (dir: string, stepId: string, attempt: number, index: number) =>
+  `${dir === "." ? "" : `${dir}/`}knyc_${stepId}_${attempt}_${index}_test.go`;
+const GO_CHECK_FILE = /(?:^|\/)knyc_(\w+?)_(\d+)_(\d+)_test\.go$/;
+const goSuffix = (file: string) => {
+  const m = GO_CHECK_FILE.exec(file);
+  return m ? `_Knyc${m[1]}x${m[2]}x${m[3]}` : "_Knyc";
+};
+
+/**
+ * Go (#132): a check's file shares its package with the project's code, the project's own tests
+ * (when they're copied in) and the step's other checks, so every name it declares gets the
+ * check's suffix (`TestCreate` → `TestCreate_Knycs05x1x2`), which `go test -run` then selects.
+ * Its package clause is the package's.
+ */
+export function prepareGoCheck(code: string, file: string, packageName: string): string {
+  const suffix = goSuffix(file);
+  const declared = new Set<string>();
+  for (const m of code.matchAll(/^func\s+(\w+)\s*[([]/gm)) declared.add(m[1]!);
+  for (const m of code.matchAll(/^(?:var|const|type)\s+(\w+)/gm)) declared.add(m[1]!);
+  for (const block of code.matchAll(/^(?:var|const|type)\s*\(\n([\s\S]*?)^\)/gm)) {
+    for (const m of block[1]!.matchAll(/^\s+(\w+)/gm)) declared.add(m[1]!);
+  }
+  declared.delete("init");
+  declared.delete("_");
+  let out = code.replace(/^package\s+\w+/m, `package ${packageName}`);
+  if (declared.size === 0) return out;
+  // Strings and comments are matched first and kept; a name is renamed only in code, and not as a
+  // field or method name (`x.name`).
+  const names = [...declared].sort((x, y) => y.length - x.length).join("|");
+  const token = new RegExp(`"(?:[^"\\\\\\n]|\\\\.)*"|\`[^\`]*\`|'(?:[^'\\\\\\n]|\\\\.)*'|//[^\\n]*|/\\*[\\s\\S]*?\\*/|(?<![\\w.])(${names})\\b`, "g");
+  return out.replace(token, (match, name: string | undefined) => (name ? `${name}${suffix}` : match));
+}
+
+/** The command that runs a generated check, from its package folder: pytest for a Python one (#128), go test for a Go one (#132). */
 export function checkCommand(check: Pick<CandidateCheck, "file" | "root">): string {
   const root = check.root ?? ".";
   const file = root === "." ? check.file : check.file.slice(root.length + 1);
+  if (file.endsWith(".go")) {
+    const dir = file.includes("/") ? file.slice(0, file.lastIndexOf("/")) : ".";
+    return `go test -count=1 -run ${goSuffix(file)} ./${dir === "." ? "" : dir}`.replace(/\.\/$/, ".");
+  }
   return file.endsWith(".py") ? `${PYTEST} ${file}` : `node --test ${file}`;
 }
 
 /** Writes a check into the working copy and runs it in its package. */
 export async function runCandidate(host: Host, workDir: string, check: CandidateCheck, timeoutMs = 60_000, database?: Database): Promise<CheckOutcome> {
-  await host.writeFile(joinPath(workDir, check.file), check.code);
+  const path = joinPath(workDir, check.file);
+  await host.writeFile(path, check.code);
   const cwd = !check.root || check.root === "." ? workDir : joinPath(workDir, check.root);
   // PORT=0: a server started by the project's own entry point gets a free port, never a busy one.
-  return runCommand(host, cwd, checkCommand(check), { timeoutMs, env: { PORT: "0" }, ...(database ? { database } : {}) });
+  const outcome = await runCommand(host, cwd, checkCommand(check), { timeoutMs, env: { PORT: "0" }, ...(database ? { database } : {}) });
+  // Go (#132): a check left in its package would be compiled with the next one's.
+  if (check.file.endsWith(".go")) await host.remove(path);
+  return outcome;
 }
 
 /** A path from folder `from` to file `to`, both relative to the project, for an ESM import. */

@@ -75,6 +75,24 @@ jobs:
         if: matrix.project == 'flask-links'
         run: alembic upgrade head && alembic check
 
+  golden-go:
+    name: Golden repo (go-notes)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: fixtures/golden/go-notes
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: fixtures/golden/go-notes/go.mod
+          cache: false
+      - name: gofmt
+        run: test -z "$(gofmt -l .)" || (gofmt -l . && exit 1)
+      - run: go vet ./...
+      - run: go build ./...
+      - run: go test ./...
+
   rust:
     name: Rust (${{ matrix.os }})
     strategy:

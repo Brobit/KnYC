@@ -19,7 +19,7 @@ import { browserStatus, runDockerCheck, runHttpCheck, runUiCheck, type Graph, ty
 import { stepOfUnits, type Timeline } from "../timeline.ts";
 import { buildUnits, type Units } from "../units.ts";
 import { builds, inPackage, packageCommands, packageOf } from "../packages.ts";
-import { checkLanguageOf, pythonModule } from "../language.ts";
+import { checkLanguageOf, goPackageName, goPackagePath, pythonModule } from "../language.ts";
 import { buildOutDir, checkoutStep, compiledPath } from "../workspace.ts";
 import { mapTests, runSuiteAtStep, suitesOf, type SuiteRun, type TestMapping } from "./existing.ts";
 import { fragileCheck } from "./audit.ts";
@@ -29,7 +29,7 @@ import { databaseOf } from "../database.ts";
 import { scriptsFrom, workflowProblems } from "./workflow.ts";
 import { askForHttpChecks, describeHttpProblem, type HttpCandidate } from "./http.ts";
 import { askForUiChecks, describeUiProblem, uiCandidateFiles, type UiCandidate } from "./ui.ts";
-import { askForChecks, checkCommand, CHECKS_DIR, describeProblem, relativeImport, runCandidate, type CandidateCheck, type StepContext } from "./generated.ts";
+import { askForChecks, checkCommand, CHECKS_DIR, describeProblem, goCheckFile, prepareGoCheck, relativeImport, runCandidate, type CandidateCheck, type StepContext } from "./generated.ts";
 
 /** How a Python package's server runs when no profile says (#128): the scan's launcher reads PORT. */
 const PYTHON_RUN = { scripts: [], portEnv: "PORT", readyPaths: ["/"], port: 8000 };
@@ -206,22 +206,44 @@ export async function prepareChecks(
     // A Python package's checks are pytest modules importing the source modules (#128).
     const language = checkLanguageOf(pkg);
     const python = language === "python";
+    // Go (#132): the check goes in the package of the step's first unit; other packages are
+    // imported by their path in the module (one per folder).
+    const go = language === "go" ? await goContext(step, tag, root, sources) : null;
     const ctx: StepContext = {
       step,
       diff: await git("diff", before, tag, "--", ...sources),
-      importPaths: new Map(
-        sources
-          .filter((src) => !python || (src.endsWith(".py") && packageOf(roots, src) === root))
-          .map((src) => [src, python ? pythonModule(inPackage(root, src)) : relativeImport(checksDir, compiledFromRoot(src))]),
-      ),
+      importPaths: go
+        ? go.importPaths
+        : new Map(
+            sources
+              .filter((src) => !python || (src.endsWith(".py") && packageOf(roots, src) === root))
+              .map((src) => [src, python ? pythonModule(inPackage(root, src)) : relativeImport(checksDir, compiledFromRoot(src))]),
+          ),
       // pytest and a test client are dev dependencies, but checks need them (#128).
       dependencies: [...Object.keys(pkg?.dependencies ?? {}), ...(python ? Object.keys(pkg?.devDependencies ?? {}) : [])],
       language,
+      ...(go ? { goPackage: go.goPackage } : {}),
       exports: exportsAt(path.steps.indexOf(step), sources),
       context: await contextFor(tag, before, sources),
       profile,
     };
     return { ctx, before, root, checksDir, language };
+  }
+
+  /** Go (#132): the package a step's checks go in, and how the module's other packages are imported. */
+  async function goContext(step: Step, tag: string, root: string, sources: string[]) {
+    const inRoot = (p: string) => (root === "." ? p : `${root}/${p}`);
+    const module = /^module\s+(\S+)/m.exec((await git("show", `${tag}:${inRoot("go.mod")}`).catch(() => "")) || "")?.[1] ?? "";
+    const dirOf = (p: string) => (p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : ".");
+    const unitFile = step.introduces.map((u) => u.unit.split("#")[0]!).find((f) => f.endsWith(".go")) ?? sources.find((s) => s.endsWith(".go")) ?? inRoot("main.go");
+    const code = await git("show", `${tag}:${unitFile}`).catch(() => "");
+    const dir = dirOf(inPackage(root, unitFile));
+    const importPaths = new Map<string, string>();
+    for (const src of sources.filter((s) => s.endsWith(".go") && packageOf(roots, s) === root)) {
+      const folder = dirOf(inPackage(root, src));
+      if (folder !== dir && ![...importPaths.values()].includes(goPackagePath(module, folder))) importPaths.set(src, goPackagePath(module, folder));
+    }
+    return { importPaths, goPackage: { dir, name: goPackageName(code) ?? "main" } };
   }
 
   /**
@@ -455,12 +477,20 @@ export async function prepareChecks(
       problems = [];
       // Fragile checks are refused before running: they could pass here and fail for the learner.
       const candidates = answer.checks
-        .map((c, i) => ({
-          ...c,
-          root,
-          // pytest collects test_*.py files (#128).
-          file: language === "python" ? `${checksDir}/test_${step.id}_${attempt + 1}_${i + 1}.py` : `${checksDir}/${step.id}-${attempt + 1}-${i + 1}.test.mjs`,
-        }))
+        .map((c, i) => {
+          if (language === "go" && ctx.goPackage) {
+            // Go (#132): in the package it tests, its names made its own.
+            const dir = ctx.goPackage.dir;
+            const file = goCheckFile(root === "." ? dir : dir === "." ? root : `${root}/${dir}`, step.id, attempt + 1, i + 1);
+            return { ...c, root, file, code: prepareGoCheck(c.code, file, ctx.goPackage.name) };
+          }
+          return {
+            ...c,
+            root,
+            // pytest collects test_*.py files (#128).
+            file: language === "python" ? `${checksDir}/test_${step.id}_${attempt + 1}_${i + 1}.py` : `${checksDir}/${step.id}-${attempt + 1}-${i + 1}.test.mjs`,
+          };
+        })
         .filter((c) => {
           const fragile = fragileCheck(c.code, language);
           for (const problem of fragile) problems.push(`"${c.label}": ${problem}`);
@@ -471,12 +501,17 @@ export async function prepareChecks(
         continue;
       }
 
+      // Go (#132): one at a time, as a check's file shares its package with the others'.
+      const each = async <T,>(list: CandidateCheck[], run: (c: CandidateCheck, i: number) => Promise<T>): Promise<T[]> => {
+        if (language !== "go") return Promise.all(list.map(run));
+        const out: T[] = [];
+        for (const [i, c] of list.entries()) out.push(await run(c, i));
+        return out;
+      };
       await checkoutStep(host, workDir, tag, scan);
-      const atStep = await Promise.all(candidates.map(candidateRun));
+      const atStep = await each(candidates, (c) => candidateRun(c));
       await checkoutStep(host, workDir, before, scan);
-      const beforeStep = await Promise.all(
-        candidates.map((c, i) => (atStep[i]!.status === "pass" ? candidateRun(c) : Promise.resolve(null))),
-      );
+      const beforeStep = await each(candidates, (c, i) => (atStep[i]!.status === "pass" ? candidateRun(c) : Promise.resolve(null)));
 
       const good: CandidateCheck[] = [];
       candidates.forEach((c, i) => {

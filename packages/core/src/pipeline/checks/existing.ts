@@ -26,6 +26,9 @@ export function suiteCommand(runner: string): string | null {
   // A test file that can't be imported yet (its module comes in a later step) mustn't stop the
   // others; xunit1 gives each test its file.
   if (runner === "pytest") return `${PYTEST} --continue-on-collection-errors -o junit_family=xunit1 --junitxml=${PYTEST_REPORT_FILE}`;
+  // Go (#132): its JSON events are the report; a package whose tests don't compile yet is one
+  // "(could not run)" entry, the other packages still run.
+  if (runner === "go") return `go test -json ./... > ${REPORT_FILE}`;
   return null;
 }
 

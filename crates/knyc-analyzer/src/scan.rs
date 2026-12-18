@@ -57,6 +57,9 @@ pub struct Package {
     /// Python (#127): `requires-python` (">=3.12"), for the toolchain and Docker mode's image.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub python_requires: Option<String>,
+    /// Go (#132): go.mod's `go` line ("1.26"), for the toolchain and Docker mode's image.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub go_version: Option<String>,
 }
 
 #[derive(Debug, Serialize, PartialEq)]
@@ -111,6 +114,7 @@ pub fn scan(root: &Path, options: ScanOptions) -> anyhow::Result<Scan> {
     let walked = walk(root)?;
     let mut packages = read_packages(&walked)?;
     packages.extend(crate::pyproject::read_python_packages(&walked));
+    packages.extend(crate::gomod::read_go_packages(&walked));
     packages.sort_by(|a, b| a.root.cmp(&b.root));
     let mut toolchains = required_toolchains(&walked, &packages);
     if options.detect_toolchains {
@@ -129,6 +133,7 @@ pub fn scan(root: &Path, options: ScanOptions) -> anyhow::Result<Scan> {
             .iter()
             .map(|p| match p.language {
                 "python" => crate::pyproject::python_commands(&walked, p),
+                "go" => crate::gomod::go_commands(&walked, p),
                 _ => commands(&walked, p),
             })
             .collect(),
@@ -240,6 +245,7 @@ fn read_packages(walked: &Walk) -> anyhow::Result<Vec<Package>> {
                 || in_root("pnpm-workspace.yaml"),
             language: "javascript",
             python_requires: None,
+            go_version: None,
             root,
         });
     }
@@ -404,11 +410,19 @@ fn test_runners(walked: &Walk, packages: &[Package]) -> Vec<TestRunner> {
             root,
         });
     }
-    if any(&|p| p.ends_with("_test.go")) {
-        runners.push(TestRunner {
-            runner: "go",
-            root: ".".into(),
-        });
+    // One per Go module that has tests (#132): `go test ./...` runs from its go.mod.
+    for package in packages.iter().filter(|p| p.language == "go") {
+        let prefix = if package.root == "." {
+            String::new()
+        } else {
+            format!("{}/", package.root)
+        };
+        if any(&|p| p.ends_with("_test.go") && p.starts_with(&prefix)) {
+            runners.push(TestRunner {
+                runner: "go",
+                root: package.root.clone(),
+            });
+        }
     }
     runners
 }
@@ -568,6 +582,7 @@ fn required_toolchains(walked: &Walk, packages: &[Package]) -> Vec<Toolchain> {
         if has(pred) {
             let required = match id {
                 "python" => packages.iter().find_map(|p| p.python_requires.clone()),
+                "go" => packages.iter().find_map(|p| p.go_version.clone()),
                 _ => None,
             };
             toolchains.push(Toolchain {
@@ -849,6 +864,56 @@ mod tests {
                 .unwrap()
                 .contains("script.py.mako")
         );
+    }
+
+    #[test]
+    fn a_go_module_builds_tests_and_runs_with_the_go_command() {
+        let dir = tempfile::tempdir().unwrap();
+        write(
+            dir.path(),
+            "svc/go.mod",
+            "module example.com/notes\n\ngo 1.26\n",
+        );
+        write(
+            dir.path(),
+            "svc/cmd/server/main.go",
+            "package main\n\nfunc main() {}\n",
+        );
+        write(dir.path(), "svc/internal/notes/store.go", "package notes\n");
+        write(
+            dir.path(),
+            "svc/internal/notes/store_test.go",
+            "package notes\n",
+        );
+        let s = scan_dir(dir.path());
+        let package = &s.packages[0];
+        assert_eq!(
+            (
+                package.root.as_str(),
+                package.language,
+                package.name.as_deref()
+            ),
+            ("svc", "go", Some("example.com/notes"))
+        );
+        assert_eq!(
+            s.commands[0],
+            Commands {
+                root: "svc".into(),
+                install: Some("go mod download".into()),
+                build: Some("go build ./...".into()),
+                test: Some("go test ./...".into()),
+                run: Some("go run ./cmd/server".into()),
+            }
+        );
+        assert_eq!(
+            s.test_runners,
+            vec![TestRunner {
+                runner: "go",
+                root: "svc".into()
+            }]
+        );
+        let go = s.toolchains.iter().find(|t| t.id == "go").unwrap();
+        assert_eq!(go.required, "1.26");
     }
 
     #[test]
