@@ -69,7 +69,10 @@ export function buildUnits(graph: Graph): Units {
         fileAtoms.push({ id: `${path}#${symbol.name}`, file: path, kind: symbol.kind as AtomKind, exported: symbol.exported, lines, ...range });
       } else if (symbol.kind === "method" && !/.(constructor|__init__)$/.test(symbol.name) && !components.has(symbol.name.split(".")[0]!)) {
         const owner = symbol.name.split(".")[0]!;
-        fileAtoms.push({ id: `${path}#${symbol.name}`, file: path, kind: "method", parent: `${path}#${owner}`, exported: exportedSymbols.has(owner), lines, ...range });
+        // Go (#132): a method is declared outside its type's body (maybe in another file), so it
+        // has no parent to be removed with; the graph's edge to its receiver's type orders them.
+        const local = file.language !== "go" && file.symbols.some((s) => s.name === owner);
+        fileAtoms.push({ id: `${path}#${symbol.name}`, file: path, kind: "method", ...(local ? { parent: `${path}#${owner}` } : {}), exported: exportedSymbols.has(owner) || (file.language === "go" && /^[A-Z]/.test(symbol.name.split(".")[1] ?? "")), lines, ...range });
       }
       // Fields and constructors (Python's `__init__`, #126) belong to their class atom.
     }

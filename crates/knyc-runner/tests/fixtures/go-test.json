@@ -1,0 +1,59 @@
+{"ImportPath":"example.com/go-notes/internal/config [example.com/go-notes/internal/config.test]","Action":"build-output","Output":"# example.com/go-notes/internal/config [example.com/go-notes/internal/config.test]\n"}
+{"ImportPath":"example.com/go-notes/internal/config [example.com/go-notes/internal/config.test]","Action":"build-output","Output":"internal/config/config_test.go:9:20: undefined: undefinedThing\n"}
+{"ImportPath":"example.com/go-notes/internal/config [example.com/go-notes/internal/config.test]","Action":"build-fail"}
+{"Time":"2026-12-17T15:34:21.871356128Z","Action":"start","Package":"example.com/go-notes"}
+{"Time":"2026-12-17T15:34:21.872001635Z","Action":"output","Package":"example.com/go-notes","Output":"?   \texample.com/go-notes\t[no test files]\n"}
+{"Time":"2026-12-17T15:34:21.872328167Z","Action":"skip","Package":"example.com/go-notes","Elapsed":0.001}
+{"Time":"2026-12-17T15:34:22.216430061Z","Action":"start","Package":"example.com/go-notes/internal/api"}
+{"Time":"2026-12-17T15:34:22.216732595Z","Action":"start","Package":"example.com/go-notes/internal/config"}
+{"Time":"2026-12-17T15:34:22.216947575Z","Action":"output","Package":"example.com/go-notes/internal/config","Output":"FAIL\texample.com/go-notes/internal/config [build failed]\n","OutputType":"frame"}
+{"Time":"2026-12-17T15:34:22.216976629Z","Action":"fail","Package":"example.com/go-notes/internal/config","Elapsed":0,"FailedBuild":"example.com/go-notes/internal/config [example.com/go-notes/internal/config.test]"}
+{"Time":"2026-12-17T15:34:22.217183104Z","Action":"start","Package":"example.com/go-notes/internal/notes"}
+{"Time":"2026-12-17T15:34:22.221717217Z","Action":"run","Package":"example.com/go-notes/internal/notes","Test":"TestValidateCleansTheInput"}
+{"Time":"2026-12-17T15:34:22.221807741Z","Action":"output","Package":"example.com/go-notes/internal/notes","Test":"TestValidateCleansTheInput","Output":"=== RUN   TestValidateCleansTheInput\n","OutputType":"frame"}
+{"Time":"2026-12-17T15:34:22.221830112Z","Action":"output","Package":"example.com/go-notes/internal/notes","Test":"TestValidateCleansTheInput","Output":"--- PASS: TestValidateCleansTheInput (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-12-17T15:34:22.221834674Z","Action":"pass","Package":"example.com/go-notes/internal/notes","Test":"TestValidateCleansTheInput","Elapsed":0}
+{"Time":"2026-12-17T15:34:22.221841585Z","Action":"run","Package":"example.com/go-notes/internal/notes","Test":"TestValidateRejectsAMissingOrLongTitle"}
+{"Time":"2026-12-17T15:34:22.221844352Z","Action":"output","Package":"example.com/go-notes/internal/notes","Test":"TestValidateRejectsAMissingOrLongTitle","Output":"=== RUN   TestValidateRejectsAMissingOrLongTitle\n","OutputType":"frame"}
+{"Time":"2026-12-17T15:34:22.221851787Z","Action":"output","Package":"example.com/go-notes/internal/notes","Test":"TestValidateRejectsAMissingOrLongTitle","Output":"--- PASS: TestValidateRejectsAMissingOrLongTitle (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-12-17T15:34:22.221857165Z","Action":"pass","Package":"example.com/go-notes/internal/notes","Test":"TestValidateRejectsAMissingOrLongTitle","Elapsed":0}
+{"Time":"2026-12-17T15:34:22.22186156Z","Action":"run","Package":"example.com/go-notes/internal/notes","Test":"TestCreateThenList"}
+{"Time":"2026-12-17T15:34:22.221863965Z","Action":"output","Package":"example.com/go-notes/internal/notes","Test":"TestCreateThenList","Output":"=== RUN   TestCreateThenList\n","OutputType":"frame"}
+{"Time":"2026-12-17T15:34:22.221868507Z","Action":"output","Package":"example.com/go-notes/internal/notes","Test":"TestCreateThenList","Output":"--- PASS: TestCreateThenList (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-12-17T15:34:22.221872663Z","Action":"pass","Package":"example.com/go-notes/internal/notes","Test":"TestCreateThenList","Elapsed":0}
+{"Time":"2026-12-17T15:34:22.221875168Z","Action":"run","Package":"example.com/go-notes/internal/notes","Test":"TestUpdateAndDelete"}
+{"Time":"2026-12-17T15:34:22.221877668Z","Action":"output","Package":"example.com/go-notes/internal/notes","Test":"TestUpdateAndDelete","Output":"=== RUN   TestUpdateAndDelete\n","OutputType":"frame"}
+{"Time":"2026-12-17T15:34:22.221883937Z","Action":"output","Package":"example.com/go-notes/internal/notes","Test":"TestUpdateAndDelete","Output":"--- PASS: TestUpdateAndDelete (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-12-17T15:34:22.221887675Z","Action":"pass","Package":"example.com/go-notes/internal/notes","Test":"TestUpdateAndDelete","Elapsed":0}
+{"Time":"2026-12-17T15:34:22.221890323Z","Action":"output","Package":"example.com/go-notes/internal/notes","Output":"PASS\n","OutputType":"frame"}
+{"Time":"2026-12-17T15:34:22.223714906Z","Action":"output","Package":"example.com/go-notes/internal/notes","Output":"ok  \texample.com/go-notes/internal/notes\t0.005s\n"}
+{"Time":"2026-12-17T15:34:22.224630921Z","Action":"run","Package":"example.com/go-notes/internal/api","Test":"TestHealth"}
+{"Time":"2026-12-17T15:34:22.224833281Z","Action":"output","Package":"example.com/go-notes/internal/api","Test":"TestHealth","Output":"=== RUN   TestHealth\n","OutputType":"frame"}
+{"Time":"2026-12-17T15:34:22.224907854Z","Action":"pass","Package":"example.com/go-notes/internal/notes","Elapsed":0.008}
+{"Time":"2026-12-17T15:34:22.22522961Z","Action":"output","Package":"example.com/go-notes/internal/api","Test":"TestHealth","Output":"--- PASS: TestHealth (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-12-17T15:34:22.225643962Z","Action":"pass","Package":"example.com/go-notes/internal/api","Test":"TestHealth","Elapsed":0}
+{"Time":"2026-12-17T15:34:22.225684399Z","Action":"run","Package":"example.com/go-notes/internal/api","Test":"TestCreateThenGet"}
+{"Time":"2026-12-17T15:34:22.225697898Z","Action":"output","Package":"example.com/go-notes/internal/api","Test":"TestCreateThenGet","Output":"=== RUN   TestCreateThenGet\n","OutputType":"frame"}
+{"Time":"2026-12-17T15:34:22.226589651Z","Action":"output","Package":"example.com/go-notes/internal/api","Test":"TestCreateThenGet","Output":"    server_test.go:44: got {ID:1 Title:Read Body: Tags:[books] CreatedAt:2026-12-17 15:34:22.225626186 +0000 UTC}\n","OutputType":"error"}
+{"Time":"2026-12-17T15:34:22.226659861Z","Action":"output","Package":"example.com/go-notes/internal/api","Test":"TestCreateThenGet","Output":"--- FAIL: TestCreateThenGet (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-12-17T15:34:22.226667036Z","Action":"fail","Package":"example.com/go-notes/internal/api","Test":"TestCreateThenGet","Elapsed":0}
+{"Time":"2026-12-17T15:34:22.226672212Z","Action":"run","Package":"example.com/go-notes/internal/api","Test":"TestListFiltersByTag"}
+{"Time":"2026-12-17T15:34:22.22667487Z","Action":"output","Package":"example.com/go-notes/internal/api","Test":"TestListFiltersByTag","Output":"=== RUN   TestListFiltersByTag\n","OutputType":"frame"}
+{"Time":"2026-12-17T15:34:22.226974618Z","Action":"output","Package":"example.com/go-notes/internal/api","Test":"TestListFiltersByTag","Output":"--- PASS: TestListFiltersByTag (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-12-17T15:34:22.227239529Z","Action":"pass","Package":"example.com/go-notes/internal/api","Test":"TestListFiltersByTag","Elapsed":0}
+{"Time":"2026-12-17T15:34:22.227268927Z","Action":"run","Package":"example.com/go-notes/internal/api","Test":"TestErrorsAnswerWithTheirStatus"}
+{"Time":"2026-12-17T15:34:22.227277046Z","Action":"output","Package":"example.com/go-notes/internal/api","Test":"TestErrorsAnswerWithTheirStatus","Output":"=== RUN   TestErrorsAnswerWithTheirStatus\n","OutputType":"frame"}
+{"Time":"2026-12-17T15:34:22.227803529Z","Action":"output","Package":"example.com/go-notes/internal/api","Test":"TestErrorsAnswerWithTheirStatus","Output":"--- PASS: TestErrorsAnswerWithTheirStatus (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-12-17T15:34:22.227902971Z","Action":"pass","Package":"example.com/go-notes/internal/api","Test":"TestErrorsAnswerWithTheirStatus","Elapsed":0}
+{"Time":"2026-12-17T15:34:22.227922985Z","Action":"run","Package":"example.com/go-notes/internal/api","Test":"TestUpdateThenDelete"}
+{"Time":"2026-12-17T15:34:22.227938278Z","Action":"output","Package":"example.com/go-notes/internal/api","Test":"TestUpdateThenDelete","Output":"=== RUN   TestUpdateThenDelete\n","OutputType":"frame"}
+{"Time":"2026-12-17T15:34:22.228412769Z","Action":"output","Package":"example.com/go-notes/internal/api","Test":"TestUpdateThenDelete","Output":"--- PASS: TestUpdateThenDelete (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-12-17T15:34:22.228499533Z","Action":"pass","Package":"example.com/go-notes/internal/api","Test":"TestUpdateThenDelete","Elapsed":0}
+{"Time":"2026-12-17T15:34:22.228518227Z","Action":"run","Package":"example.com/go-notes/internal/api","Test":"TestAPanicAnswers500"}
+{"Time":"2026-12-17T15:34:22.228526355Z","Action":"output","Package":"example.com/go-notes/internal/api","Test":"TestAPanicAnswers500","Output":"=== RUN   TestAPanicAnswers500\n","OutputType":"frame"}
+{"Time":"2026-12-17T15:34:22.228538989Z","Action":"output","Package":"example.com/go-notes/internal/api","Test":"TestAPanicAnswers500","Output":"2026/12/17 15:34:22 panic on GET /: boom\n"}
+{"Time":"2026-12-17T15:34:22.228548359Z","Action":"output","Package":"example.com/go-notes/internal/api","Test":"TestAPanicAnswers500","Output":"--- PASS: TestAPanicAnswers500 (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-12-17T15:34:22.228555598Z","Action":"pass","Package":"example.com/go-notes/internal/api","Test":"TestAPanicAnswers500","Elapsed":0}
+{"Time":"2026-12-17T15:34:22.228561318Z","Action":"output","Package":"example.com/go-notes/internal/api","Output":"FAIL\n","OutputType":"frame"}
+{"Time":"2026-12-17T15:34:22.233168138Z","Action":"output","Package":"example.com/go-notes/internal/api","Output":"FAIL\texample.com/go-notes/internal/api\t0.015s\n","OutputType":"frame"}
+{"Time":"2026-12-17T15:34:22.23329506Z","Action":"fail","Package":"example.com/go-notes/internal/api","Elapsed":0.017}

@@ -133,6 +133,49 @@ function prunePythonImports(source: string, file: GraphFile, ctx: SliceContext):
     .replace(new RegExp(`^${DROPPED}\n?`, "gm"), "");
 }
 
+const GO_BLOCK = /^import[ \t]*\([ \t]*\n([\s\S]*?)^\)[ \t]*$/gm;
+const GO_SINGLE = /^import[ \t]+((?:[\w.]+[ \t]+)?"[^"]+")[ \t]*$/gm;
+const GO_SPEC = /^\s*(?:([\w.]+)\s+)?"([^"]+)"/;
+
+/**
+ * Go (#132): the compiler refuses an import the file doesn't use, and one of a package that has no
+ * file yet. So an import goes when its package isn't there, or when the code left no longer uses
+ * its name (`fmt.`); a block that ends up empty goes too.
+ */
+function pruneGoImports(source: string, file: GraphFile, ctx: SliceContext): string {
+  // What the code uses, without comments and strings (a name in a comment isn't a use).
+  const code = source
+    .replace(GO_BLOCK, "")
+    .replace(GO_SINGLE, "")
+    .replace(/\/\*[\s\S]*?\*\//g, "")
+    .replace(/\/\/[^\n]*/g, "")
+    .replace(/"(?:[^"\\\n]|\\.)*"|`[^`]*`/g, '""');
+  const keep = (spec: string) => {
+    const m = GO_SPEC.exec(spec);
+    if (!m) return true;
+    const [, alias, path] = m;
+    const imports = file.imports.filter((i) => i.specifier === path);
+    const local = imports.filter((i) => i.resolved);
+    if (local.length > 0 && !local.some((i) => ctx.fileExists(i.resolved!))) return false;
+    if (imports.length === 0 && local.length === 0 && !alias) return true;
+    const name = alias ?? imports[0]?.names[0];
+    if (!name || name === "_" || name === "." || name === "*") return true;
+    return new RegExp(`(^|[^\\w.])${name.replace(/[$]/g, "\\$")}\\.`).test(code);
+  };
+  return source
+    .replace(GO_BLOCK, (block, body: string) => {
+      const lines = body.split("\n").filter((line, i, all) => line.trim() !== "" || (i > 0 && i < all.length - 1));
+      const kept = lines.filter((line) => !GO_SPEC.test(line) || keep(line));
+      if (!kept.some((line) => GO_SPEC.test(line))) return DROPPED;
+      if (kept.length === lines.length) return block;
+      // Groups (std, then the module's own) keep their blank line, unless a whole group went.
+      const joined = kept.join("\n").replace(/\n{3,}/g, "\n\n").replace(/^\n+|\n+$/g, "");
+      return `import (\n${joined}\n)`;
+    })
+    .replace(GO_SINGLE, (statement, spec: string) => (keep(spec) ? statement : DROPPED))
+    .replace(new RegExp(`^${DROPPED}\n?`, "gm"), "");
+}
+
 /** An import line that goes, with its line break. */
 const DROPPED = "\u0000knyc-dropped\u0000";
 
@@ -181,6 +224,8 @@ export function sliceSource(content: string, file: GraphFile, atoms: Atom[], kee
   let source = lines.filter((_, i) => !removed.has(i)).join("\n");
   source = python
     ? fillEmptyClasses(prunePythonImports(source, file, ctx))
+    : file.language === "go"
+    ? pruneGoImports(source, file, ctx)
     : prisma
     ? pruneRelations(source, new Set(atoms.filter((a) => !keep.has(a.id)).map((a) => a.id.slice(a.id.indexOf("#") + 1))))
     : pruneExports(pruneImports(source, file, ctx), file, ctx);

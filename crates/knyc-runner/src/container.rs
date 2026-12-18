@@ -26,6 +26,24 @@ pub struct Container {
 
 const WORK: &str = "/work";
 
+/// A Go module's marker in `packages` (#132): no folder of its own, the cache below instead.
+const GO: &str = "go.mod";
+
+/// Go's module and build caches (#132): one volume for every workspace (they're keyed by content),
+/// at the image's GOPATH/pkg, so a step's build doesn't download or compile everything again.
+const GO_CACHE: &str = "knyc-go-cache";
+const GO_ENV: [(&str, &str); 3] = [
+    ("GOCACHE", "/go/pkg/build-cache"),
+    // The workspace's .git belongs to another user than the container's: no VCS stamping.
+    ("GOFLAGS", "-buildvcs=false"),
+    // The image's Go, never a download of the one go.mod's toolchain line asks for.
+    ("GOTOOLCHAIN", "local"),
+];
+
+fn has_go(mount: &Path) -> bool {
+    packages(mount).iter().any(|(_, folder)| *folder == GO)
+}
+
 /// Folders the package search skips.
 const SKIP: [&str; 5] = ["node_modules", "dist", "build", "coverage", "target"];
 
@@ -42,6 +60,10 @@ fn packages(mount: &Path) -> Vec<(PathBuf, &'static str)> {
             .any(|f| dir.join(f).is_file())
         {
             found.push((rel.clone(), ".venv"));
+        }
+        // Go (#132): its modules go to the shared module cache, not into the package.
+        if dir.join("go.mod").is_file() {
+            found.push((rel.clone(), GO));
         }
         if depth == 0 {
             return;
@@ -82,6 +104,7 @@ fn container_path(rel: &Path) -> String {
 fn modules_volumes(mount: &Path) -> Vec<ModulesVolume> {
     packages(mount)
         .into_iter()
+        .filter(|(_, folder)| *folder != GO)
         .map(|(rel, folder)| {
             // FNV-1a: a stable name for the same package of the same workspace.
             let mut key = format!("{}\0{}", mount.display(), rel.display());
@@ -129,15 +152,21 @@ pub fn prepare(container: &Container) {
     use std::sync::{Mutex, OnceLock};
     static READY: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
     let ready = READY.get_or_init(Default::default);
-    for volume in modules_volumes(&canonical(&container.mount)) {
-        if ready.lock().is_ok_and(|r| r.contains(&volume.name)) {
+    let mount = canonical(&container.mount);
+    let go = has_go(&mount).then(|| GO_CACHE.to_string());
+    let names = modules_volumes(&mount)
+        .into_iter()
+        .map(|v| v.name)
+        .chain(go);
+    for name in names {
+        if ready.lock().is_ok_and(|r| r.contains(&name)) {
             continue;
         }
-        if !docker(&["volume", "create", "--label", "knyc=check", &volume.name]) {
+        if !docker(&["volume", "create", "--label", "knyc=check", &name]) {
             continue;
         }
         if let Some(user) = user() {
-            let mount = format!("{}:/modules", volume.name);
+            let mount = format!("{name}:/modules");
             let owned = docker(&[
                 "run",
                 "--rm",
@@ -157,7 +186,7 @@ pub fn prepare(container: &Container) {
             }
         }
         if let Ok(mut r) = ready.lock() {
-            r.insert(volume.name);
+            r.insert(name);
         }
     }
 }
@@ -240,6 +269,10 @@ pub fn docker_args(
     for volume in modules_volumes(&mount) {
         args.extend(["-v".into(), format!("{}:{}", volume.name, volume.target)]);
     }
+    let go = has_go(&mount);
+    if go {
+        args.extend(["-v".into(), format!("{GO_CACHE}:/go/pkg")]);
+    }
     // KNYC_HOST: a server in the container listens on every interface, or the published port
     // can't reach it (a Python package's run command reads it, #127).
     let quiet = [
@@ -248,8 +281,10 @@ pub fn docker_args(
         ("NO_COLOR", "1"),
         ("KNYC_HOST", "0.0.0.0"),
     ];
+    let go_env = GO_ENV.iter().filter(|_| go);
     for (key, value) in quiet
         .iter()
+        .chain(go_env)
         .map(|(k, v)| (k.to_string(), v.to_string()))
         .chain(env.clone())
     {
@@ -322,6 +357,35 @@ mod tests {
         );
         let outside = tempfile::tempdir().unwrap();
         assert!(docker_args(&container, "x", outside.path(), &env, &[], None).is_err());
+        assert!(!joined.contains(GO_CACHE), "{joined}");
+    }
+
+    #[test]
+    fn a_go_module_gets_the_shared_cache_and_no_vcs_stamping() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("go.mod"), "module example.com/x\n").unwrap();
+        let container = Container {
+            image: "golang:1.26-alpine".into(),
+            mount: dir.path().to_path_buf(),
+            network: None,
+        };
+        let args = docker_args(
+            &container,
+            "go build ./...",
+            dir.path(),
+            &BTreeMap::new(),
+            &[],
+            None,
+        )
+        .unwrap();
+        let joined = args.join(" ");
+        assert!(
+            joined.contains(&format!("-v {GO_CACHE}:/go/pkg")),
+            "{joined}"
+        );
+        assert!(joined.contains("-e GOFLAGS=-buildvcs=false"), "{joined}");
+        assert!(joined.contains("-e GOTOOLCHAIN=local"), "{joined}");
+        assert!(!joined.contains("knyc-modules-"), "{joined}");
     }
 }
 

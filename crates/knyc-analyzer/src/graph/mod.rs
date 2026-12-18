@@ -3,6 +3,7 @@
 //! TypeScript and JavaScript for now; other languages come with their profiles.
 
 mod deploy;
+mod go;
 pub mod parse;
 mod python;
 mod schema;
@@ -49,6 +50,12 @@ pub struct FileNode {
     /// a Drizzle table, a TypeORM entity), or → "" for the tables a migration touches.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub tables: BTreeMap<String, String>,
+    /// Go (#132): the package clause's name; files of a folder with the same one see each other.
+    #[serde(skip)]
+    pub package: Option<String>,
+    /// Go (#132): method names the file's interfaces declare.
+    #[serde(skip)]
+    pub interface_methods: BTreeSet<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -93,6 +100,8 @@ pub fn is_test_file(path: &str) -> bool {
         // pytest (#126)
         || (name.ends_with(".py")
             && (name.starts_with("test_") || name.ends_with("_test.py") || name == "conftest.py"))
+        // go test (#132)
+        || name.ends_with("_test.go")
 }
 
 pub fn build(root: &Path) -> anyhow::Result<Graph> {
@@ -103,6 +112,17 @@ pub fn from_walk(walked: &Walk) -> anyhow::Result<Graph> {
     let known: BTreeSet<&str> = walked.files.iter().map(|f| f.path.as_str()).collect();
     let py_roots = python::roots(&known);
     let py_tops = python::local_tops(&known, &py_roots);
+    // Go modules (#132): go.mod's folder → its module path.
+    let go_modules: Vec<(String, String)> = walked
+        .files
+        .iter()
+        .filter(|f| f.path == "go.mod" || f.path.ends_with("/go.mod"))
+        .filter_map(|f| {
+            let module = crate::gomod::parse_go_mod(&std::fs::read_to_string(&f.abs).ok()?).module;
+            let dir = f.path.rsplit_once('/').map_or("", |(d, _)| d).to_string();
+            (!module.is_empty()).then_some((dir, module))
+        })
+        .collect();
 
     let mut files = Vec::new();
     for file in walked.ai_files() {
@@ -120,6 +140,8 @@ pub fn from_walk(walked: &Walk) -> anyhow::Result<Graph> {
             has_errors,
             augments,
             tables,
+            package,
+            interface_methods,
         } = parse::parse(lang, &source)?;
         // A Vue component is one unit named after its file, as other files import it (#94).
         let (exports, symbols) = if lang == Lang::Vue {
@@ -160,6 +182,8 @@ pub fn from_walk(walked: &Walk) -> anyhow::Result<Graph> {
         };
         let imports = if lang == Lang::Python {
             python_imports(&file.path, imports, &known, &py_roots, &py_tops)
+        } else if lang == Lang::Go {
+            go_imports(imports, &known, &go_modules)
         } else {
             imports
                 .into_iter()
@@ -193,6 +217,8 @@ pub fn from_walk(walked: &Walk) -> anyhow::Result<Graph> {
             symbols,
             augments,
             tables,
+            package,
+            interface_methods,
         });
     }
 
@@ -202,6 +228,25 @@ pub fn from_walk(walked: &Walk) -> anyhow::Result<Graph> {
     symbol_edges.sort();
     symbol_edges.dedup();
     let mut edges: BTreeSet<Edge> = database_files.into_iter().collect();
+    // Go (#132): a file that uses a declaration of another file of its package depends on it,
+    // though it doesn't import it.
+    let language: HashMap<&str, &str> = files
+        .iter()
+        .map(|f| (f.path.as_str(), f.language))
+        .collect();
+    for (from, to) in &symbol_edges {
+        let (from, to) = (
+            from.split('#').next().unwrap_or(from),
+            to.split('#').next().unwrap_or(to),
+        );
+        if from != to && language.get(from) == Some(&"go") && language.get(to) == Some(&"go") {
+            edges.insert(Edge {
+                from: from.to_string(),
+                to: to.to_string(),
+                type_only: false,
+            });
+        }
+    }
     let mut external: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     let mut unresolved = Vec::new();
     for file in &files {
@@ -306,6 +351,60 @@ fn python_imports(
     out
 }
 
+/// Go imports (#132): a path inside one of the project's modules is the package in that folder,
+/// so the import points to each of its files (not its tests); other paths are libraries, the
+/// standard one too ("net/http", "github.com/gin-gonic/gin").
+fn go_imports(
+    imports: Vec<parse::Import>,
+    known: &BTreeSet<&str>,
+    modules: &[(String, String)],
+) -> Vec<FileImport> {
+    let mut out = Vec::new();
+    for import in imports {
+        let path = import.specifier.as_str();
+        let folder = modules.iter().find_map(|(dir, module)| {
+            let rest = if path == module {
+                ""
+            } else {
+                path.strip_prefix(module.as_str())?.strip_prefix('/')?
+            };
+            Some(match (dir.as_str(), rest) {
+                ("", rest) => rest.to_string(),
+                (dir, "") => dir.to_string(),
+                (dir, rest) => format!("{dir}/{rest}"),
+            })
+        });
+        let make = |resolved: Option<String>, package: Option<String>| FileImport {
+            specifier: import.specifier.clone(),
+            resolved,
+            package,
+            names: import.names.clone(),
+            type_only: false,
+            reexport: false,
+            module: true,
+        };
+        let Some(folder) = folder else {
+            out.push(make(None, Some(import.specifier.clone())));
+            continue;
+        };
+        let in_folder: Vec<&str> = known
+            .iter()
+            .copied()
+            .filter(|p| {
+                let dir = p.rsplit_once('/').map_or("", |(d, _)| d);
+                dir == folder && p.ends_with(".go") && !p.ends_with("_test.go")
+            })
+            .collect();
+        if in_folder.is_empty() {
+            out.push(make(None, None));
+        }
+        for file in in_folder {
+            out.push(make(Some(file.to_string()), None));
+        }
+    }
+    out
+}
+
 /// "@scope/pkg/sub" → "@scope/pkg", "express/router" → "express", "node:fs" → "node:fs".
 fn package_name(specifier: &str) -> String {
     let mut parts = specifier.split('/');
@@ -364,15 +463,15 @@ fn symbol_edges(files: &[FileNode]) -> Vec<(String, String)> {
     for file in files {
         // Local name → (file, symbol) it refers to.
         let mut scope: HashMap<&str, (&str, &str)> = HashMap::new();
-        // Python (#126): local name → the module file it binds.
-        let mut modules: HashMap<&str, &FileNode> = HashMap::new();
+        // Python (#126): local name → the module file it binds; Go (#132): the package's files.
+        let mut modules: HashMap<&str, Vec<&FileNode>> = HashMap::new();
         for import in &file.imports {
             let Some(target) = import.resolved.as_deref().and_then(|p| by_path.get(p)) else {
                 continue;
             };
             if import.module {
                 for name in &import.names {
-                    modules.insert(name, target);
+                    modules.entry(name).or_default().push(target);
                 }
                 continue;
             }
@@ -380,6 +479,15 @@ fn symbol_edges(files: &[FileNode]) -> Vec<(String, String)> {
                 if let Some(sym) = target.symbols.iter().find(|s| &s.name == name) {
                     scope.insert(name, (target.path.as_str(), sym.name.as_str()));
                 }
+            }
+        }
+        // Go (#132): the other files of the package (a test file sees the code, not the reverse).
+        for other in files
+            .iter()
+            .filter(|o| same_package(file, o) && (!o.test || file.test))
+        {
+            for sym in other.symbols.iter().filter(|s| !s.name.contains('.')) {
+                scope.insert(&sym.name, (other.path.as_str(), sym.name.as_str()));
             }
         }
         for sym in file.symbols.iter().filter(|s| !s.name.contains('.')) {
@@ -399,8 +507,40 @@ fn symbol_edges(files: &[FileNode]) -> Vec<(String, String)> {
         for sym in &file.symbols {
             let from = format!("{}#{}", file.path, sym.name);
             let owner = sym.name.split('.').next().unwrap_or(&sym.name);
+            // Go (#132): a method called on a value (`cfg.Addr()`, `store.Create(…)`) whose type
+            // isn't named here: the methods of that name in this package and the ones it uses.
+            if file.language == "go" {
+                let used: Vec<&FileNode> = sym
+                    .uses
+                    .iter()
+                    .filter_map(|u| modules.get(u.as_str()))
+                    .flatten()
+                    .copied()
+                    .collect();
+                let pool = files.iter().filter(|o| {
+                    o.path == file.path
+                        || (same_package(file, o) && (!o.test || file.test))
+                        || used.iter().any(|u| u.path == o.path)
+                });
+                for other in pool {
+                    for method in other.symbols.iter().filter(|m| {
+                        m.kind == parse::SymbolKind::Method
+                            && m.name != sym.name
+                            && m.name
+                                .split_once('.')
+                                .is_some_and(|(_, name)| sym.members.contains(name))
+                    }) {
+                        edges.insert((from.clone(), format!("{}#{}", other.path, method.name)));
+                    }
+                }
+            }
             // `store.service`: the module's symbols named like the attributes used.
-            for target in sym.uses.iter().filter_map(|u| modules.get(u.as_str())) {
+            let targets = sym
+                .uses
+                .iter()
+                .filter_map(|u| modules.get(u.as_str()))
+                .flatten();
+            for target in targets {
                 for member in &sym.members {
                     if target.symbols.iter().any(|t| &t.name == member) {
                         edges.insert((from.clone(), format!("{}#{member}", target.path)));
@@ -432,13 +572,10 @@ fn symbol_edges(files: &[FileNode]) -> Vec<(String, String)> {
             for member in &sym.members {
                 for (path, class) in &classes {
                     let method = format!("{class}.{member}");
-                    let exists = by_path.get(path).is_some_and(|f| {
-                        f.symbols
-                            .iter()
-                            .any(|s| s.name == method && s.kind == parse::SymbolKind::Method)
-                    });
-                    if exists && !(*path == file.path && method == sym.name) {
-                        edges.insert((from.clone(), format!("{path}#{method}")));
+                    if let Some(home) = method_home(files, &by_path, path, &method)
+                        && !(home == file.path && method == sym.name)
+                    {
+                        edges.insert((from.clone(), format!("{home}#{method}")));
                     }
                 }
             }
@@ -479,7 +616,88 @@ fn symbol_edges(files: &[FileNode]) -> Vec<(String, String)> {
             }
         }
     }
+    // Go (#132): code that uses a type may hand it on as an interface, which only compiles once
+    // the type has the interface's methods. So using a type needs its methods named like the
+    // project's interfaces' methods, and the standard library's usual ones.
+    const STANDARD: [&str; 12] = [
+        "ServeHTTP",
+        "Error",
+        "String",
+        "MarshalJSON",
+        "UnmarshalJSON",
+        "Read",
+        "Write",
+        "Close",
+        "Len",
+        "Less",
+        "Swap",
+        "Unwrap",
+    ];
+    let mut wanted: BTreeSet<&str> = STANDARD.into_iter().collect();
+    for file in files.iter().filter(|f| f.language == "go") {
+        wanted.extend(file.interface_methods.iter().map(String::as_str));
+    }
+    let mut added = Vec::new();
+    for (from, to) in &edges {
+        let (Some((to_path, class)), Some((_, from_name))) =
+            (to.split_once('#'), from.split_once('#'))
+        else {
+            continue;
+        };
+        let Some(target) = by_path.get(to_path).filter(|f| f.language == "go") else {
+            continue;
+        };
+        if from_name.split('.').next() == Some(class)
+            || !target
+                .symbols
+                .iter()
+                .any(|s| s.name == class && s.kind == parse::SymbolKind::Class)
+        {
+            continue;
+        }
+        for method in &wanted {
+            let method = format!("{class}.{method}");
+            if let Some(home) = method_home(files, &by_path, to_path, &method) {
+                added.push((from.clone(), format!("{home}#{method}")));
+            }
+        }
+    }
+    edges.extend(added);
     edges.into_iter().collect()
+}
+
+/// Two Go files of the same package (#132): same folder, same package clause.
+fn same_package(a: &FileNode, b: &FileNode) -> bool {
+    let dir = |p: &str| p.rsplit_once('/').map_or("", |(d, _)| d).to_string();
+    a.path != b.path
+        && a.language == "go"
+        && b.language == "go"
+        && a.package.is_some()
+        && a.package == b.package
+        && dir(&a.path) == dir(&b.path)
+}
+
+/// The file that declares `Class.method`: the class's own file, or in Go (#132) any file of its
+/// package (a method can be declared next to its type or elsewhere in the folder).
+fn method_home<'a>(
+    files: &'a [FileNode],
+    by_path: &HashMap<&str, &'a FileNode>,
+    class_path: &str,
+    method: &str,
+) -> Option<&'a str> {
+    let declares = |f: &FileNode| {
+        f.symbols
+            .iter()
+            .any(|s| s.name == method && s.kind == parse::SymbolKind::Method)
+    };
+    let own = by_path.get(class_path)?;
+    if declares(own) {
+        return Some(own.path.as_str());
+    }
+    files
+        .iter()
+        .find(|f| !f.test && same_package(own, f) && declares(f))
+        .map(|f| f.path.as_str())
 }
 
 /// Databases (#98, #99): a migration needs the models of the tables it touches and the migration
@@ -810,6 +1028,58 @@ export const storePlugin = async (app: any) => { app.decorate('links', new Links
                 .iter()
                 .any(|(from, to)| from.starts_with("src/store.ts")
                     && to.starts_with("src/plugin.ts"))
+        );
+    }
+
+    #[test]
+    fn go_packages_methods_and_interfaces() {
+        let dir = project(&[
+            ("go.mod", "module example.com/app\n\ngo 1.26\n"),
+            (
+                "store/store.go",
+                "package store\n\ntype Saver interface {\n\tSave(n int) error\n}\n\ntype Memory struct{ items []int }\n\nfunc New() *Memory { return &Memory{} }\n",
+            ),
+            (
+                "store/save.go",
+                "package store\n\nfunc (m *Memory) Save(n int) error {\n\tm.items = append(m.items, n)\n\treturn nil\n}\n\nfunc (m *Memory) Count() int { return len(m.items) }\n",
+            ),
+            (
+                "store/store_test.go",
+                "package store\n\nimport \"testing\"\n\nfunc TestSave(t *testing.T) { _ = New().Save(1) }\n",
+            ),
+            (
+                "main.go",
+                "package main\n\nimport (\n\t\"fmt\"\n\n\t\"example.com/app/store\"\n)\n\nfunc main() {\n\tm := store.New()\n\tfmt.Println(m.Count())\n}\n",
+            ),
+        ]);
+        let g = build(dir.path()).unwrap();
+        let has = |from: &str, to: &str| g.symbol_edges.contains(&(from.into(), to.into()));
+        // A method in another file of the package needs its type, found without an import.
+        assert!(has("store/save.go#Memory.Save", "store/store.go#Memory"));
+        // New hands a *Memory on, maybe as a Saver: it needs the interface's method, not Count.
+        assert!(has("store/store.go#New", "store/save.go#Memory.Save"));
+        assert!(!has("store/store.go#New", "store/save.go#Memory.Count"));
+        // main imports the package's files, and calls Count on a value it didn't name the type of.
+        assert!(has("main.go#main", "store/store.go#New"));
+        assert!(has("main.go#main", "store/save.go#Memory.Count"));
+        let main = g.files.iter().find(|f| f.path == "main.go").unwrap();
+        let resolved: Vec<_> = main
+            .imports
+            .iter()
+            .filter_map(|i| i.resolved.as_deref())
+            .collect();
+        assert_eq!(resolved, ["store/save.go", "store/store.go"]);
+        assert!(g.external.contains_key("fmt"));
+        assert!(
+            g.files
+                .iter()
+                .any(|f| f.path == "store/store_test.go" && f.test)
+        );
+        // Same-package files depend on each other in the file graph too.
+        assert!(
+            g.edges
+                .iter()
+                .any(|e| e.from == "store/save.go" && e.to == "store/store.go")
         );
     }
 

@@ -58,6 +58,8 @@ export interface LessonInput {
 const TEST_TITLE = /\b(?:it|test)\s*\(\s*(["'`])(.+?)\1/g;
 /** pytest (#128): `def test_x(`; a check's filter is "test_x" or "Class › test_x". */
 const PYTEST_TITLE = /^\s*(?:async\s+)?def\s+()(test_\w*)\s*\(/gm;
+/** go test (#132): `func TestX(t *testing.T)`. */
+const GO_TEST_TITLE = /^func\s+()(Test\w*)\s*\(/gm;
 
 /**
  * The code behind a step's checks: a generated check's own file, or the project's test file whose
@@ -83,7 +85,7 @@ export function checkSources(checks: Check[], generated: Map<string, string>, te
       continue;
     }
     for (const [file, code] of testFiles) {
-      const titles = [...code.matchAll(file.endsWith(".py") ? PYTEST_TITLE : TEST_TITLE)].map((m) => m[2]!);
+      const titles = [...code.matchAll(file.endsWith(".py") ? PYTEST_TITLE : file.endsWith(".go") ? GO_TEST_TITLE : TEST_TITLE)].map((m) => m[2]!);
       if (check.spec.filter.some((name) => titles.some((title) => name === title || name.endsWith(` ${title}`)))) add(check.label, file, code);
     }
   }

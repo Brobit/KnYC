@@ -4,6 +4,7 @@ pub mod check;
 pub mod compose;
 pub mod container;
 pub mod docker;
+pub mod gotest;
 pub mod http;
 pub mod postgres;
 pub mod pty;

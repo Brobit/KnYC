@@ -1,7 +1,8 @@
 // The language a step's code and checks are written in (#128): prompts say it, code blocks are
-// fenced with it, and generated checks are written in it (pytest for Python, node:test otherwise).
+// fenced with it, and generated checks are written in it (pytest for Python, go test for Go,
+// node:test otherwise).
 
-export type CheckLanguage = "javascript" | "python";
+export type CheckLanguage = "javascript" | "python" | "go";
 
 const EXTENSIONS: Record<string, { label: string; fence: string }> = {
   py: { label: "Python", fence: "python" },
@@ -35,7 +36,13 @@ export function languageLabel(paths: Iterable<string>): string | null {
 }
 
 /** The language a package's checks are written in: its scan language. */
-export const checkLanguageOf = (pkg: { language?: unknown } | undefined): CheckLanguage => (pkg?.language === "python" ? "python" : "javascript");
+export const checkLanguageOf = (pkg: { language?: unknown } | undefined): CheckLanguage => (pkg?.language === "python" ? "python" : pkg?.language === "go" ? "go" : "javascript");
+
+/** How a Go package is imported (#132): the module path, then its folder in the module. */
+export const goPackagePath = (module: string, dir: string) => (dir === "." || dir === "" ? module : `${module}/${dir}`);
+
+/** A Go file's package clause ("package notes" → "notes"). */
+export const goPackageName = (code: string) => /^package\s+(\w+)/m.exec(code)?.[1] ?? null;
 
 /** How a Python module is imported, from its path in its package ("app/routes/notes.py" → "app.routes.notes"). */
 export const pythonModule = (path: string) => path.replace(/\.py$/, "").replace(/\/__init__$/, "").split("/").join(".");
