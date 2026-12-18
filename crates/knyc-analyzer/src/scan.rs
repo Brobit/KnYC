@@ -60,6 +60,10 @@ pub struct Package {
     /// Go (#132): go.mod's `go` line ("1.26"), for the toolchain and Docker mode's image.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub go_version: Option<String>,
+    /// .NET (#134): the highest target framework of the solution's projects ("10.0"), for the
+    /// toolchain and Docker mode's image.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dotnet_version: Option<String>,
 }
 
 #[derive(Debug, Serialize, PartialEq)]
@@ -115,6 +119,7 @@ pub fn scan(root: &Path, options: ScanOptions) -> anyhow::Result<Scan> {
     let mut packages = read_packages(&walked)?;
     packages.extend(crate::pyproject::read_python_packages(&walked));
     packages.extend(crate::gomod::read_go_packages(&walked));
+    packages.extend(crate::dotnet::read_dotnet_packages(&walked));
     packages.sort_by(|a, b| a.root.cmp(&b.root));
     let mut toolchains = required_toolchains(&walked, &packages);
     if options.detect_toolchains {
@@ -134,6 +139,7 @@ pub fn scan(root: &Path, options: ScanOptions) -> anyhow::Result<Scan> {
             .map(|p| match p.language {
                 "python" => crate::pyproject::python_commands(&walked, p),
                 "go" => crate::gomod::go_commands(&walked, p),
+                "csharp" => crate::dotnet::dotnet_commands(&walked, p),
                 _ => commands(&walked, p),
             })
             .collect(),
@@ -155,7 +161,7 @@ fn file_name(path: &str) -> &str {
     path.rsplit_once('/').map_or(path, |(_, name)| name)
 }
 
-fn parent(path: &str) -> String {
+pub(crate) fn parent(path: &str) -> String {
     path.rsplit_once('/')
         .map_or_else(|| ".".to_string(), |(dir, _)| dir.to_string())
 }
@@ -246,6 +252,7 @@ fn read_packages(walked: &Walk) -> anyhow::Result<Vec<Package>> {
             language: "javascript",
             python_requires: None,
             go_version: None,
+            dotnet_version: None,
             root,
         });
     }
@@ -429,6 +436,13 @@ fn test_runners(walked: &Walk, packages: &[Package]) -> Vec<TestRunner> {
             });
         }
     }
+    // One per .NET test project (#134): `dotnet test` runs from its folder.
+    for root in crate::dotnet::test_project_roots(walked) {
+        runners.push(TestRunner {
+            runner: "dotnet",
+            root,
+        });
+    }
     runners
 }
 
@@ -588,6 +602,7 @@ fn required_toolchains(walked: &Walk, packages: &[Package]) -> Vec<Toolchain> {
             let required = match id {
                 "python" => packages.iter().find_map(|p| p.python_requires.clone()),
                 "go" => packages.iter().find_map(|p| p.go_version.clone()),
+                "dotnet" => packages.iter().find_map(|p| p.dotnet_version.clone()),
                 _ => None,
             };
             toolchains.push(Toolchain {

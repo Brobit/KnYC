@@ -10,8 +10,11 @@ export const REPORT_FILE = ".knyc-report.json";
 /** pytest's report is JUnit XML (#128). */
 export const PYTEST_REPORT_FILE = ".knyc-report.xml";
 
+/** dotnet test's TRX report (#134). */
+export const TRX_REPORT_FILE = ".knyc-report.trx";
+
 /** The report file a runner's suite command writes. */
-export const reportFileFor = (runner: string) => (runner === "pytest" ? PYTEST_REPORT_FILE : REPORT_FILE);
+export const reportFileFor = (runner: string) => (runner === "pytest" ? PYTEST_REPORT_FILE : runner === "dotnet" ? TRX_REPORT_FILE : REPORT_FILE);
 
 /**
  * How pytest runs in KnYC (#128): through the venv's Python with the project folder importable
@@ -29,6 +32,9 @@ export function suiteCommand(runner: string): string | null {
   // Go (#132): its JSON events are the report; a package whose tests don't compile yet is one
   // "(could not run)" entry, the other packages still run.
   if (runner === "go") return `go test -json ./... > ${REPORT_FILE}`;
+  // .NET (#134): from the test project's folder; a project that doesn't compile yet writes no
+  // report, and its tests count as red.
+  if (runner === "dotnet") return `dotnet test --logger "trx;LogFileName=${TRX_REPORT_FILE}" --results-directory .`;
   return null;
 }
 

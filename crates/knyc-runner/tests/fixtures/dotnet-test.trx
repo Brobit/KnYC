@@ -1,0 +1,154 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<TestRun id="97472f35-76fd-45b7-8eda-cb69589fd3df" name="learner@learner 2026-12-18 10:48:48" runUser="learner" xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010">
+  <Times creation="2026-12-18T10:48:49.1022371+01:00" queuing="2026-12-18T10:48:49.1022380+01:00" start="2026-12-18T10:48:45.3803332+01:00" finish="2026-12-18T10:48:50.0342541+01:00" />
+  <TestSettings name="default" id="c00611c2-f049-4575-96ac-110a9b56f256">
+    <Deployment runDeploymentRoot="learner_learner_2026-12-18_10_48_49" />
+  </TestSettings>
+  <Results>
+    <UnitTestResult executionId="8c3a16e1-8677-474c-853d-0d1b9db35d22" testId="623d1b64-6ff1-c1a8-a9b6-f0254b2c7fc0" testName="Notes.Api.Tests.MemoryNoteStoreTests.Add_gives_ids_from_one" computerName="learner" duration="00:00:00.0106486" startTime="2026-12-18T10:48:49.0221680+01:00" endTime="2026-12-18T10:48:49.0369971+01:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Failed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="8c3a16e1-8677-474c-853d-0d1b9db35d22">
+      <Output>
+        <ErrorInfo>
+          <Message>Assert.Equal() Failure: Values differ&#xD;
+Expected: 3&#xD;
+Actual:   2</Message>
+          <StackTrace>   at Notes.Api.Tests.MemoryNoteStoreTests.Add_gives_ids_from_one() in C:\work\aspnet-notes\tests\Notes.Api.Tests\MemoryNoteStoreTests.cs:line 17&#xD;
+   at System.Reflection.MethodBaseInvoker.InterpretedInvoke_Method(Object obj, IntPtr* args)&#xD;
+   at System.Reflection.RuntimeMethodInfo.Invoke(Object obj, BindingFlags invokeAttr, Binder binder, Object[] parameters, CultureInfo culture)</StackTrace>
+        </ErrorInfo>
+      </Output>
+    </UnitTestResult>
+    <UnitTestResult executionId="66c0c80c-c2b0-460c-b849-4cb0c7559170" testId="6ad498c7-1b98-2b4d-838b-1fd2982f356f" testName="Notes.Api.Tests.NoteServiceTests.Missing_notes_throw_not_found" computerName="learner" duration="00:00:00.0029146" startTime="2026-12-18T10:48:49.0229908+01:00" endTime="2026-12-18T10:48:49.0231052+01:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="66c0c80c-c2b0-460c-b849-4cb0c7559170" />
+    <UnitTestResult executionId="9bb19208-fbdb-4a41-880b-36ebfc2dd122" testId="72cc9f70-2a6b-6aa4-59fd-0b45a36a6d3e" testName="Notes.Api.Tests.MemoryNoteStoreTests.Remove_says_whether_the_note_was_there" computerName="learner" duration="00:00:00.3364734" startTime="2026-12-18T10:48:48.7053176+01:00" endTime="2026-12-18T10:48:48.9970887+01:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="9bb19208-fbdb-4a41-880b-36ebfc2dd122" />
+    <UnitTestResult executionId="47486a6a-7ec4-4b9c-9390-280fd38dfe1d" testId="ddbbf704-7d60-eadb-1072-d608f71bd919" testName="Notes.Api.Tests.NotesApiTests.Health_answers_ok" computerName="learner" duration="00:00:00.8921894" startTime="2026-12-18T10:48:48.7051181+01:00" endTime="2026-12-18T10:48:49.5730587+01:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="47486a6a-7ec4-4b9c-9390-280fd38dfe1d" />
+    <UnitTestResult executionId="84e2d4b3-fbf0-49f5-a05c-84c110932106" testId="0a44d7ae-191d-90f1-ff50-62741a727ac7" testName="Notes.Api.Tests.NotesApiTests.Post_creates_a_note_and_get_reads_it_back" computerName="learner" duration="00:00:00.1472633" startTime="2026-12-18T10:48:49.5795077+01:00" endTime="2026-12-18T10:48:49.7337768+01:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="84e2d4b3-fbf0-49f5-a05c-84c110932106" />
+    <UnitTestResult executionId="0e2c6b7c-df37-4763-b629-b54aab1d26a0" testId="5e093f36-3f0c-c458-7bb1-6321a9e629e8" testName="Notes.Api.Tests.NoteInputTests.Normalized_trims_and_cleans_the_tags" computerName="learner" duration="00:00:00.0339466" startTime="2026-12-18T10:48:49.0222548+01:00" endTime="2026-12-18T10:48:49.0486174+01:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Failed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="0e2c6b7c-df37-4763-b629-b54aab1d26a0">
+      <Output>
+        <ErrorInfo>
+          <Message>Assert.Equal() Failure: Strings differ&#xD;
+               ↓ (pos 4)&#xD;
+Expected: "Read!"&#xD;
+Actual:   "Read"</Message>
+          <StackTrace>   at Notes.Api.Tests.NoteInputTests.Normalized_trims_and_cleans_the_tags() in C:\work\aspnet-notes\tests\Notes.Api.Tests\NoteInputTests.cs:line 15&#xD;
+   at System.Reflection.MethodBaseInvoker.InterpretedInvoke_Method(Object obj, IntPtr* args)&#xD;
+   at System.Reflection.RuntimeMethodInfo.Invoke(Object obj, BindingFlags invokeAttr, Binder binder, Object[] parameters, CultureInfo culture)</StackTrace>
+        </ErrorInfo>
+      </Output>
+    </UnitTestResult>
+    <UnitTestResult executionId="87803468-5202-47e5-a020-cb59f146653c" testId="2bb333ed-03ab-51d7-7eb3-405cf8af3f4e" testName="Notes.Api.Tests.NoteInputTests.Normalized_refuses_a_bad_title(title: &quot;   &quot;)" computerName="learner" duration="00:00:00.0003877" startTime="2026-12-18T10:48:49.0182396+01:00" endTime="2026-12-18T10:48:49.0184183+01:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="87803468-5202-47e5-a020-cb59f146653c" />
+    <UnitTestResult executionId="26380fae-32ff-400c-b825-21275241b3bc" testId="44f63e6e-1ded-ef6c-125a-9939cd33b412" testName="Notes.Api.Tests.NoteInputTests.Normalized_refuses_a_bad_title(title: &quot;a title that is too long&quot;)" computerName="learner" duration="00:00:00.3372875" startTime="2026-12-18T10:48:48.7001945+01:00" endTime="2026-12-18T10:48:48.9896580+01:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="26380fae-32ff-400c-b825-21275241b3bc" />
+    <UnitTestResult executionId="8691d9e4-1a2a-4f1d-9ae8-dcdf0a406a39" testId="707c5d22-3443-06f7-77a9-df25a1b67e05" testName="Notes.Api.Tests.NotesApiTests.Errors_are_404_and_400" computerName="learner" duration="00:00:00.0423952" startTime="2026-12-18T10:48:49.7346413+01:00" endTime="2026-12-18T10:48:49.7793410+01:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="8691d9e4-1a2a-4f1d-9ae8-dcdf0a406a39" />
+    <UnitTestResult executionId="ef267a80-7cac-45ce-a5d4-d62894cfc497" testId="36ab5729-aa09-8361-9601-f1c0dfcde7e6" testName="Notes.Api.Tests.MemoryNoteStoreTests.Replace_keeps_the_creation_time" computerName="learner" duration="00:00:00.0088797" startTime="2026-12-18T10:48:49.0627310+01:00" endTime="2026-12-18T10:48:49.0628466+01:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="ef267a80-7cac-45ce-a5d4-d62894cfc497" />
+    <UnitTestResult executionId="d94855fe-929f-486b-80f9-1199a7411584" testId="365409aa-e1d0-716e-df35-949d8993fce0" testName="Notes.Api.Tests.NoteServiceTests.List_filters_by_tag" computerName="learner" duration="00:00:00.0155951" startTime="2026-12-18T10:48:49.0234537+01:00" endTime="2026-12-18T10:48:49.0235865+01:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="d94855fe-929f-486b-80f9-1199a7411584" />
+    <UnitTestResult executionId="396ff8e8-7623-4e1e-87d2-5374a09d6122" testId="39ec8128-a2be-a37b-50f9-7b817f170fb5" testName="Notes.Api.Tests.NoteServiceTests.Create_validates_and_stamps_the_note" computerName="learner" duration="00:00:00.3543041" startTime="2026-12-18T10:48:48.7054337+01:00" endTime="2026-12-18T10:48:49.0223379+01:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="396ff8e8-7623-4e1e-87d2-5374a09d6122" />
+  </Results>
+  <TestDefinitions>
+    <UnitTest name="Notes.Api.Tests.NotesApiTests.Health_answers_ok" storage="c:\work\aspnet-notes\tests\notes.api.tests\bin\debug\net10.0\notes.api.tests.dll" id="ddbbf704-7d60-eadb-1072-d608f71bd919">
+      <Execution id="47486a6a-7ec4-4b9c-9390-280fd38dfe1d" />
+      <TestMethod codeBase="C:\work\aspnet-notes\tests\Notes.Api.Tests\bin\Debug\net10.0\Notes.Api.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner3/netcore/" className="Notes.Api.Tests.NotesApiTests" name="Health_answers_ok" />
+    </UnitTest>
+    <UnitTest name="Notes.Api.Tests.NoteInputTests.Normalized_refuses_a_bad_title(title: &quot;   &quot;)" storage="c:\work\aspnet-notes\tests\notes.api.tests\bin\debug\net10.0\notes.api.tests.dll" id="2bb333ed-03ab-51d7-7eb3-405cf8af3f4e">
+      <Execution id="87803468-5202-47e5-a020-cb59f146653c" />
+      <TestMethod codeBase="C:\work\aspnet-notes\tests\Notes.Api.Tests\bin\Debug\net10.0\Notes.Api.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner3/netcore/" className="Notes.Api.Tests.NoteInputTests" name="Normalized_refuses_a_bad_title" />
+    </UnitTest>
+    <UnitTest name="Notes.Api.Tests.NoteServiceTests.Create_validates_and_stamps_the_note" storage="c:\work\aspnet-notes\tests\notes.api.tests\bin\debug\net10.0\notes.api.tests.dll" id="39ec8128-a2be-a37b-50f9-7b817f170fb5">
+      <Execution id="396ff8e8-7623-4e1e-87d2-5374a09d6122" />
+      <TestMethod codeBase="C:\work\aspnet-notes\tests\Notes.Api.Tests\bin\Debug\net10.0\Notes.Api.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner3/netcore/" className="Notes.Api.Tests.NoteServiceTests" name="Create_validates_and_stamps_the_note" />
+    </UnitTest>
+    <UnitTest name="Notes.Api.Tests.NoteInputTests.Normalized_trims_and_cleans_the_tags" storage="c:\work\aspnet-notes\tests\notes.api.tests\bin\debug\net10.0\notes.api.tests.dll" id="5e093f36-3f0c-c458-7bb1-6321a9e629e8">
+      <Execution id="0e2c6b7c-df37-4763-b629-b54aab1d26a0" />
+      <TestMethod codeBase="C:\work\aspnet-notes\tests\Notes.Api.Tests\bin\Debug\net10.0\Notes.Api.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner3/netcore/" className="Notes.Api.Tests.NoteInputTests" name="Normalized_trims_and_cleans_the_tags" />
+    </UnitTest>
+    <UnitTest name="Notes.Api.Tests.MemoryNoteStoreTests.Add_gives_ids_from_one" storage="c:\work\aspnet-notes\tests\notes.api.tests\bin\debug\net10.0\notes.api.tests.dll" id="623d1b64-6ff1-c1a8-a9b6-f0254b2c7fc0">
+      <Execution id="8c3a16e1-8677-474c-853d-0d1b9db35d22" />
+      <TestMethod codeBase="C:\work\aspnet-notes\tests\Notes.Api.Tests\bin\Debug\net10.0\Notes.Api.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner3/netcore/" className="Notes.Api.Tests.MemoryNoteStoreTests" name="Add_gives_ids_from_one" />
+    </UnitTest>
+    <UnitTest name="Notes.Api.Tests.NotesApiTests.Errors_are_404_and_400" storage="c:\work\aspnet-notes\tests\notes.api.tests\bin\debug\net10.0\notes.api.tests.dll" id="707c5d22-3443-06f7-77a9-df25a1b67e05">
+      <Execution id="8691d9e4-1a2a-4f1d-9ae8-dcdf0a406a39" />
+      <TestMethod codeBase="C:\work\aspnet-notes\tests\Notes.Api.Tests\bin\Debug\net10.0\Notes.Api.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner3/netcore/" className="Notes.Api.Tests.NotesApiTests" name="Errors_are_404_and_400" />
+    </UnitTest>
+    <UnitTest name="Notes.Api.Tests.NoteInputTests.Normalized_refuses_a_bad_title(title: &quot;a title that is too long&quot;)" storage="c:\work\aspnet-notes\tests\notes.api.tests\bin\debug\net10.0\notes.api.tests.dll" id="44f63e6e-1ded-ef6c-125a-9939cd33b412">
+      <Execution id="26380fae-32ff-400c-b825-21275241b3bc" />
+      <TestMethod codeBase="C:\work\aspnet-notes\tests\Notes.Api.Tests\bin\Debug\net10.0\Notes.Api.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner3/netcore/" className="Notes.Api.Tests.NoteInputTests" name="Normalized_refuses_a_bad_title" />
+    </UnitTest>
+    <UnitTest name="Notes.Api.Tests.NoteServiceTests.Missing_notes_throw_not_found" storage="c:\work\aspnet-notes\tests\notes.api.tests\bin\debug\net10.0\notes.api.tests.dll" id="6ad498c7-1b98-2b4d-838b-1fd2982f356f">
+      <Execution id="66c0c80c-c2b0-460c-b849-4cb0c7559170" />
+      <TestMethod codeBase="C:\work\aspnet-notes\tests\Notes.Api.Tests\bin\Debug\net10.0\Notes.Api.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner3/netcore/" className="Notes.Api.Tests.NoteServiceTests" name="Missing_notes_throw_not_found" />
+    </UnitTest>
+    <UnitTest name="Notes.Api.Tests.MemoryNoteStoreTests.Remove_says_whether_the_note_was_there" storage="c:\work\aspnet-notes\tests\notes.api.tests\bin\debug\net10.0\notes.api.tests.dll" id="72cc9f70-2a6b-6aa4-59fd-0b45a36a6d3e">
+      <Execution id="9bb19208-fbdb-4a41-880b-36ebfc2dd122" />
+      <TestMethod codeBase="C:\work\aspnet-notes\tests\Notes.Api.Tests\bin\Debug\net10.0\Notes.Api.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner3/netcore/" className="Notes.Api.Tests.MemoryNoteStoreTests" name="Remove_says_whether_the_note_was_there" />
+    </UnitTest>
+    <UnitTest name="Notes.Api.Tests.MemoryNoteStoreTests.Replace_keeps_the_creation_time" storage="c:\work\aspnet-notes\tests\notes.api.tests\bin\debug\net10.0\notes.api.tests.dll" id="36ab5729-aa09-8361-9601-f1c0dfcde7e6">
+      <Execution id="ef267a80-7cac-45ce-a5d4-d62894cfc497" />
+      <TestMethod codeBase="C:\work\aspnet-notes\tests\Notes.Api.Tests\bin\Debug\net10.0\Notes.Api.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner3/netcore/" className="Notes.Api.Tests.MemoryNoteStoreTests" name="Replace_keeps_the_creation_time" />
+    </UnitTest>
+    <UnitTest name="Notes.Api.Tests.NotesApiTests.Post_creates_a_note_and_get_reads_it_back" storage="c:\work\aspnet-notes\tests\notes.api.tests\bin\debug\net10.0\notes.api.tests.dll" id="0a44d7ae-191d-90f1-ff50-62741a727ac7">
+      <Execution id="84e2d4b3-fbf0-49f5-a05c-84c110932106" />
+      <TestMethod codeBase="C:\work\aspnet-notes\tests\Notes.Api.Tests\bin\Debug\net10.0\Notes.Api.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner3/netcore/" className="Notes.Api.Tests.NotesApiTests" name="Post_creates_a_note_and_get_reads_it_back" />
+    </UnitTest>
+    <UnitTest name="Notes.Api.Tests.NoteServiceTests.List_filters_by_tag" storage="c:\work\aspnet-notes\tests\notes.api.tests\bin\debug\net10.0\notes.api.tests.dll" id="365409aa-e1d0-716e-df35-949d8993fce0">
+      <Execution id="d94855fe-929f-486b-80f9-1199a7411584" />
+      <TestMethod codeBase="C:\work\aspnet-notes\tests\Notes.Api.Tests\bin\Debug\net10.0\Notes.Api.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner3/netcore/" className="Notes.Api.Tests.NoteServiceTests" name="List_filters_by_tag" />
+    </UnitTest>
+  </TestDefinitions>
+  <TestEntries>
+    <TestEntry testId="623d1b64-6ff1-c1a8-a9b6-f0254b2c7fc0" executionId="8c3a16e1-8677-474c-853d-0d1b9db35d22" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="6ad498c7-1b98-2b4d-838b-1fd2982f356f" executionId="66c0c80c-c2b0-460c-b849-4cb0c7559170" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="72cc9f70-2a6b-6aa4-59fd-0b45a36a6d3e" executionId="9bb19208-fbdb-4a41-880b-36ebfc2dd122" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="ddbbf704-7d60-eadb-1072-d608f71bd919" executionId="47486a6a-7ec4-4b9c-9390-280fd38dfe1d" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="0a44d7ae-191d-90f1-ff50-62741a727ac7" executionId="84e2d4b3-fbf0-49f5-a05c-84c110932106" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="5e093f36-3f0c-c458-7bb1-6321a9e629e8" executionId="0e2c6b7c-df37-4763-b629-b54aab1d26a0" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="2bb333ed-03ab-51d7-7eb3-405cf8af3f4e" executionId="87803468-5202-47e5-a020-cb59f146653c" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="44f63e6e-1ded-ef6c-125a-9939cd33b412" executionId="26380fae-32ff-400c-b825-21275241b3bc" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="707c5d22-3443-06f7-77a9-df25a1b67e05" executionId="8691d9e4-1a2a-4f1d-9ae8-dcdf0a406a39" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="36ab5729-aa09-8361-9601-f1c0dfcde7e6" executionId="ef267a80-7cac-45ce-a5d4-d62894cfc497" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="365409aa-e1d0-716e-df35-949d8993fce0" executionId="d94855fe-929f-486b-80f9-1199a7411584" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="39ec8128-a2be-a37b-50f9-7b817f170fb5" executionId="396ff8e8-7623-4e1e-87d2-5374a09d6122" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+  </TestEntries>
+  <TestLists>
+    <TestList name="Les résultats ne figurent pas dans une liste" id="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestList name="Tous les résultats chargés" id="19431567-8539-422a-85d7-44ee4e166bda" />
+  </TestLists>
+  <ResultSummary outcome="Failed">
+    <Counters total="12" executed="12" passed="10" failed="2" error="0" timeout="0" aborted="0" inconclusive="0" passedButRunAborted="0" notRunnable="0" notExecuted="0" disconnected="0" warning="0" completed="0" inProgress="0" pending="0" />
+    <Output>
+      <StdOut>[xUnit.net 00:00:00.00] xUnit.net VSTest Adapter v3.1.4+50e68bbb8b (64-bit .NET 10.0.16)&#xD;
+[xUnit.net 00:00:01.17]   Discovering: Notes.Api.Tests&#xD;
+[xUnit.net 00:00:01.32]   Discovered:  Notes.Api.Tests&#xD;
+[xUnit.net 00:00:01.38]   Starting:    Notes.Api.Tests&#xD;
+[xUnit.net 00:00:01.84]       Assert.Equal() Failure: Values differ&#xD;
+[xUnit.net 00:00:01.85]       Expected: 3&#xD;
+[xUnit.net 00:00:01.85]       Actual:   2&#xD;
+[xUnit.net 00:00:01.85]       Stack Trace:&#xD;
+[xUnit.net 00:00:01.85]         C:\work\aspnet-notes\tests\Notes.Api.Tests\MemoryNoteStoreTests.cs(17,0): at Notes.Api.Tests.MemoryNoteStoreTests.Add_gives_ids_from_one()&#xD;
+[xUnit.net 00:00:01.85]            at System.Reflection.MethodBaseInvoker.InterpretedInvoke_Method(Object obj, IntPtr* args)&#xD;
+[xUnit.net 00:00:01.85]            at System.Reflection.RuntimeMethodInfo.Invoke(Object obj, BindingFlags invokeAttr, Binder binder, Object[] parameters, CultureInfo culture)&#xD;
+[xUnit.net 00:00:01.85]       Assert.Equal() Failure: Strings differ&#xD;
+[xUnit.net 00:00:01.85]                      ↓ (pos 4)&#xD;
+[xUnit.net 00:00:01.85]       Expected: "Read!"&#xD;
+[xUnit.net 00:00:01.85]       Actual:   "Read"&#xD;
+[xUnit.net 00:00:01.85]       Stack Trace:&#xD;
+[xUnit.net 00:00:01.85]         C:\work\aspnet-notes\tests\Notes.Api.Tests\NoteInputTests.cs(15,0): at Notes.Api.Tests.NoteInputTests.Normalized_trims_and_cleans_the_tags()&#xD;
+[xUnit.net 00:00:01.85]            at System.Reflection.MethodBaseInvoker.InterpretedInvoke_Method(Object obj, IntPtr* args)&#xD;
+[xUnit.net 00:00:01.85]            at System.Reflection.RuntimeMethodInfo.Invoke(Object obj, BindingFlags invokeAttr, Binder binder, Object[] parameters, CultureInfo culture)&#xD;
+info: Microsoft.Hosting.Lifetime[0]&#xD;
+      Application started. Press Ctrl+C to shut down.&#xD;
+info: Microsoft.Hosting.Lifetime[0]&#xD;
+      Hosting environment: Development&#xD;
+info: Microsoft.Hosting.Lifetime[0]&#xD;
+      Content root path: C:\work\aspnet-notes\src\Notes.Api&#xD;
+info: Microsoft.Hosting.Lifetime[0]&#xD;
+      Application is shutting down...&#xD;
+[xUnit.net 00:00:02.62]   Finished:    Notes.Api.Tests&#xD;
+</StdOut>
+    </Output>
+    <RunInfos>
+      <RunInfo computerName="learner" outcome="Error" timestamp="2026-12-18T10:48:49.0428303+01:00">
+        <Text>[xUnit.net 00:00:01.84]     Notes.Api.Tests.MemoryNoteStoreTests.Add_gives_ids_from_one [FAIL]</Text>
+      </RunInfo>
+      <RunInfo computerName="learner" outcome="Error" timestamp="2026-12-18T10:48:49.0492354+01:00">
+        <Text>[xUnit.net 00:00:01.85]     Notes.Api.Tests.NoteInputTests.Normalized_trims_and_cleans_the_tags [FAIL]</Text>
+      </RunInfo>
+    </RunInfos>
+  </ResultSummary>
+</TestRun>

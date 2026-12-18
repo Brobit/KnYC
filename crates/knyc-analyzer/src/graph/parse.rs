@@ -26,6 +26,8 @@ pub enum Lang {
     Python,
     /// Go (#132): imports are package paths, resolved to a folder through go.mod by the graph.
     Go,
+    /// C# (#134): `using`s name namespaces; the graph links files by the types they use.
+    CSharp,
 }
 
 impl Lang {
@@ -51,6 +53,7 @@ impl Lang {
             "sql" => Some(Self::Sql),
             "py" => Some(Self::Python),
             "go" => Some(Self::Go),
+            "cs" => Some(Self::CSharp),
             _ => None,
         }
     }
@@ -66,6 +69,7 @@ impl Lang {
             Self::Yaml => "yaml",
             Self::Python => "python",
             Self::Go => "go",
+            Self::CSharp => "csharp",
         }
     }
 }
@@ -138,7 +142,10 @@ pub struct ParsedFile {
     /// Go (#132): the package clause's name ("notes", "main", "notes_test").
     pub package: Option<String>,
     /// Go (#132): the methods the file's interfaces declare, which a type may have to implement.
+    /// C# (#134): "IName.Member" for each interface member.
     pub interface_methods: BTreeSet<String>,
+    /// C# (#134): a type → the base class and interfaces it lists.
+    pub bases: BTreeMap<String, Vec<String>>,
 }
 
 pub fn parse(lang: Lang, source: &str) -> anyhow::Result<ParsedFile> {
@@ -154,6 +161,7 @@ pub fn parse(lang: Lang, source: &str) -> anyhow::Result<ParsedFile> {
         Lang::Yaml => return Ok(super::deploy::parse_yaml(source)),
         Lang::Python => return super::python::parse_python(source),
         Lang::Go => return super::go::parse_go(source),
+        Lang::CSharp => return super::csharp::parse_csharp(source),
     };
     parser.set_language(&language)?;
     let tree = parser

@@ -60,6 +60,8 @@ const TEST_TITLE = /\b(?:it|test)\s*\(\s*(["'`])(.+?)\1/g;
 const PYTEST_TITLE = /^\s*(?:async\s+)?def\s+()(test_\w*)\s*\(/gm;
 /** go test (#132): `func TestX(t *testing.T)`. */
 const GO_TEST_TITLE = /^func\s+()(Test\w*)\s*\(/gm;
+/** xUnit (#134): a `[Fact]` or `[Theory]` method; the check's name is "Class › Method". */
+const XUNIT_TITLE = /\[(?:Fact|Theory)\b[^\]]*\](?:\s*\[[^\]]*\])*\s*public\s+(?:async\s+)?(?:void|Task)\s+()(\w+)\s*\(/g;
 
 /**
  * The code behind a step's checks: a generated check's own file, or the project's test file whose
@@ -81,11 +83,12 @@ export function checkSources(checks: Check[], generated: Map<string, string>, te
     }
     if (check.spec.kind !== "test") continue;
     if (check.origin === "generated") {
-      for (const file of check.spec.files) add(check.label, file, generated.get(file));
+      // The checks' C# test project (#134) says nothing about the step.
+      for (const file of check.spec.files) if (!file.endsWith(".csproj")) add(check.label, file, generated.get(file));
       continue;
     }
     for (const [file, code] of testFiles) {
-      const titles = [...code.matchAll(file.endsWith(".py") ? PYTEST_TITLE : file.endsWith(".go") ? GO_TEST_TITLE : TEST_TITLE)].map((m) => m[2]!);
+      const titles = [...code.matchAll(file.endsWith(".py") ? PYTEST_TITLE : file.endsWith(".go") ? GO_TEST_TITLE : file.endsWith(".cs") ? XUNIT_TITLE : TEST_TITLE)].map((m) => m[2]!);
       if (check.spec.filter.some((name) => titles.some((title) => name === title || name.endsWith(` ${title}`)))) add(check.label, file, code);
     }
   }

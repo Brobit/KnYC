@@ -1,5 +1,6 @@
 //! Reads Jest / Vitest JSON reports (Vitest's `json` reporter uses Jest's format), pytest's
-//! JUnit XML reports (#128) and `go test -json` streams (#132, `gotest.rs`) into a small,
+//! JUnit XML reports (#128), `go test -json` streams (#132, `gotest.rs`) and `dotnet test` TRX
+//! reports (#134, `trx.rs`) into a small,
 //! stable shape with what a learner (and the AI explaining a failure) needs: which test, where,
 //! expected vs received.
 
@@ -128,9 +129,13 @@ pub fn parse_failure(raw: &str, root: &str) -> Failure {
     }
 }
 
-/// Parses a Jest or Vitest JSON report, a JUnit XML one (pytest) or `go test -json`'s events.
+/// Parses a Jest or Vitest JSON report, a JUnit XML one (pytest), `go test -json`'s events or a
+/// TRX report (dotnet test).
 /// `root` is the project folder the tests ran in.
 pub fn parse_report(json: &str, root: &str) -> anyhow::Result<TestReport> {
+    if crate::trx::is_trx(json) {
+        return crate::trx::parse_trx(json, root);
+    }
     if json.trim_start().starts_with('<') {
         return parse_junit(json, root);
     }

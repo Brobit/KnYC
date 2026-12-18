@@ -44,6 +44,25 @@ fn has_go(mount: &Path) -> bool {
     packages(mount).iter().any(|(_, folder)| *folder == GO)
 }
 
+/// A .NET project's or solution's marker in `packages` (#134): its packages go to the shared
+/// NuGet cache below.
+const DOTNET: &str = "*.csproj";
+
+/// NuGet's package cache (#134): one volume for every workspace (packages are immutable by
+/// version), and the CLI quiet, with its home in the container.
+const NUGET_CACHE: &str = "knyc-nuget-cache";
+const DOTNET_ENV: [(&str, &str); 5] = [
+    ("NUGET_PACKAGES", "/nuget/packages"),
+    ("DOTNET_CLI_HOME", "/tmp/dotnet-home"),
+    ("DOTNET_NOLOGO", "1"),
+    ("DOTNET_CLI_TELEMETRY_OPTOUT", "1"),
+    ("DOTNET_SKIP_FIRST_TIME_EXPERIENCE", "1"),
+];
+
+fn has_dotnet(mount: &Path) -> bool {
+    packages(mount).iter().any(|(_, folder)| *folder == DOTNET)
+}
+
 /// Folders the package search skips.
 const SKIP: [&str; 5] = ["node_modules", "dist", "build", "coverage", "target"];
 
@@ -64,6 +83,16 @@ fn packages(mount: &Path) -> Vec<(PathBuf, &'static str)> {
         // Go (#132): its modules go to the shared module cache, not into the package.
         if dir.join("go.mod").is_file() {
             found.push((rel.clone(), GO));
+        }
+        // .NET (#134): a solution or a project file.
+        let dotnet = std::fs::read_dir(dir).is_ok_and(|entries| {
+            entries.flatten().any(|e| {
+                let name = e.file_name().to_string_lossy().into_owned();
+                name.ends_with(".csproj") || name.ends_with(".sln") || name.ends_with(".slnx")
+            })
+        });
+        if dotnet {
+            found.push((rel.clone(), DOTNET));
         }
         if depth == 0 {
             return;
@@ -104,7 +133,7 @@ fn container_path(rel: &Path) -> String {
 fn modules_volumes(mount: &Path) -> Vec<ModulesVolume> {
     packages(mount)
         .into_iter()
-        .filter(|(_, folder)| *folder != GO)
+        .filter(|(_, folder)| *folder != GO && *folder != DOTNET)
         .map(|(rel, folder)| {
             // FNV-1a: a stable name for the same package of the same workspace.
             let mut key = format!("{}\0{}", mount.display(), rel.display());
@@ -154,10 +183,12 @@ pub fn prepare(container: &Container) {
     let ready = READY.get_or_init(Default::default);
     let mount = canonical(&container.mount);
     let go = has_go(&mount).then(|| GO_CACHE.to_string());
+    let nuget = has_dotnet(&mount).then(|| NUGET_CACHE.to_string());
     let names = modules_volumes(&mount)
         .into_iter()
         .map(|v| v.name)
-        .chain(go);
+        .chain(go)
+        .chain(nuget);
     for name in names {
         if ready.lock().is_ok_and(|r| r.contains(&name)) {
             continue;
@@ -273,6 +304,10 @@ pub fn docker_args(
     if go {
         args.extend(["-v".into(), format!("{GO_CACHE}:/go/pkg")]);
     }
+    let dotnet = has_dotnet(&mount);
+    if dotnet {
+        args.extend(["-v".into(), format!("{NUGET_CACHE}:/nuget")]);
+    }
     // KNYC_HOST: a server in the container listens on every interface, or the published port
     // can't reach it (a Python package's run command reads it, #127).
     let quiet = [
@@ -282,9 +317,11 @@ pub fn docker_args(
         ("KNYC_HOST", "0.0.0.0"),
     ];
     let go_env = GO_ENV.iter().filter(|_| go);
+    let dotnet_env = DOTNET_ENV.iter().filter(|_| dotnet);
     for (key, value) in quiet
         .iter()
         .chain(go_env)
+        .chain(dotnet_env)
         .map(|(k, v)| (k.to_string(), v.to_string()))
         .chain(env.clone())
     {
@@ -386,6 +423,39 @@ mod tests {
         assert!(joined.contains("-e GOFLAGS=-buildvcs=false"), "{joined}");
         assert!(joined.contains("-e GOTOOLCHAIN=local"), "{joined}");
         assert!(!joined.contains("knyc-modules-"), "{joined}");
+    }
+
+    #[test]
+    fn a_dotnet_solution_gets_the_shared_nuget_cache() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("App.slnx"), "<Solution />\n").unwrap();
+        let container = Container {
+            image: "mcr.microsoft.com/dotnet/sdk:10.0".into(),
+            mount: dir.path().to_path_buf(),
+            network: None,
+        };
+        let args = docker_args(
+            &container,
+            "dotnet build App.slnx",
+            dir.path(),
+            &BTreeMap::new(),
+            &[],
+            None,
+        )
+        .unwrap();
+        let joined = args.join(" ");
+        assert!(
+            joined.contains(&format!("-v {NUGET_CACHE}:/nuget")),
+            "{joined}"
+        );
+        assert!(
+            joined.contains("-e NUGET_PACKAGES=/nuget/packages"),
+            "{joined}"
+        );
+        assert!(
+            !joined.contains("knyc-modules-") && !joined.contains("GOFLAGS"),
+            "{joined}"
+        );
     }
 }
 

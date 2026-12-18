@@ -4,10 +4,10 @@
 
 import { joinPath, type Host } from "../host/host.ts";
 import type { LearningPath } from "../schemas/learning-path.ts";
-import { intakeProject, runCommand, type Graph, type Scan } from "../sys/knyc-sys.ts";
+import { intakeProject, runCommand, type Graph, type GraphFile, type Scan } from "../sys/knyc-sys.ts";
 import { builds, installs, missingToolchain, packageCommands } from "./packages.ts";
 import { placeUnits, type PlanAnswer } from "./plan.ts";
-import { withNodeTypes } from "./setup.ts";
+import { dotnetEntryGuard, isCsharpEntry, withNodeTypes } from "./setup.ts";
 import { sliceSource, type SliceContext } from "./slice.ts";
 import type { Units } from "./units.ts";
 import { buildAll } from "./workspace.ts";
@@ -60,9 +60,13 @@ export async function filesAtStep(
 
   const sourceFiles = new Set(byFile.keys());
   const tests = new Set(graph.files.filter((f) => f.test).map((f) => f.path));
+  const fileExists = (path: string) => (sourceFiles.has(path) ? byFile.get(path)!.some((id) => keep.has(id)) : !tests.has(path));
+  // C# (#134): the namespaces the project's code declares, and the ones its files at k declare.
+  const declares = (f: GraphFile, ns: string) => f.namespace !== undefined && (f.namespace === ns || f.namespace.startsWith(`${ns}.`));
+  const code = graph.files.filter((f) => !f.test && f.namespace !== undefined);
   const ctx: SliceContext = {
-    fileExists: (path) =>
-      sourceFiles.has(path) ? byFile.get(path)!.some((id) => keep.has(id)) : !tests.has(path),
+    fileExists,
+    namespaceExists: (ns) => (code.some((f) => declares(f, ns)) ? code.some((f) => declares(f, ns) && fileExists(f.path)) : undefined),
     symbolExists: (path, name) => {
       if (byId.get(path)?.kind === "file") return keep.has(path);
       const id = `${path}#${name}`;
@@ -153,8 +157,21 @@ async function writeFiles(host: Host, workDir: string, files: Map<string, string
 const tail = (text: string, lines = 30) => text.trim().split("\n").slice(-lines).join("\n");
 
 /** Applies the setup fixes (setup.ts) to the working copy; returns what changed. */
-async function fixSetup(host: Host, workDir: string): Promise<string[]> {
+async function fixSetup(host: Host, workDir: string, graph: Graph, scan: Scan): Promise<string[]> {
   const fixes: string[] = [];
+  // .NET (#134): an app project builds as a library until its entry point is written.
+  const projects = scan.files.map((f) => f.path).filter((p) => p.endsWith(".csproj"));
+  const dirOf = (p: string) => (p.includes("/") ? p.slice(0, p.lastIndexOf("/") + 1) : "");
+  for (const entry of graph.files.filter((f) => !f.test && isCsharpEntry(f))) {
+    const project = projects.filter((p) => entry.path.startsWith(dirOf(p))).sort((a, b) => b.length - a.length)[0];
+    if (!project) continue;
+    const targets = `${dirOf(project)}Directory.Build.targets`;
+    const exists = await host.readFile(joinPath(workDir, targets)).then(() => true, () => false);
+    const guard = dotnetEntryGuard(await host.readFile(joinPath(workDir, project)), entry.path.slice(dirOf(project).length), exists);
+    if (guard === null) continue;
+    await host.writeFile(joinPath(workDir, targets), guard);
+    fixes.push(`${targets}: ${project} builds as a library until ${entry.path} exists`);
+  }
   const tsconfigPath = joinPath(workDir, "tsconfig.json");
   const tsconfig = await host.readFile(tsconfigPath).catch(() => null);
   const pkg = await host.readFile(joinPath(workDir, "package.json")).then(JSON.parse, () => null);
@@ -192,8 +209,10 @@ export async function buildTimeline(path: LearningPath, graph: Graph, scan: Scan
   await git("config", "user.email", "knyc@localhost");
   await git("config", "core.autocrlf", "false");
   await host.appendFile(joinPath(options.workDir, ".git", "info", "exclude"), "node_modules/\ndist/\nbuild/\ncoverage/\n.knyc-*\n.venv/\n__pycache__/\n.pytest_cache/\n");
+  // .NET's build output (#134): only in a .NET project, where bin/ isn't source.
+  if (scan.packages.some((p) => p.language === "csharp")) await host.appendFile(joinPath(options.workDir, ".git", "info", "exclude"), "bin/\nobj/\nTestResults/\n*.trx\n");
 
-  const setupFixes = await fixSetup(host, options.workDir);
+  const setupFixes = await fixSetup(host, options.workDir, graph, scan);
 
   // Tests are checks (stage ⑧), never part of R_k.
   for (const file of graph.files.filter((f) => f.test)) await host.remove(joinPath(options.workDir, file.path));

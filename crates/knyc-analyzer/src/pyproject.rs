@@ -206,6 +206,7 @@ pub fn read_python_packages(walked: &Walk) -> Vec<Package> {
             language: "python",
             python_requires: declared.requires_python,
             go_version: None,
+            dotnet_version: None,
         });
     }
     packages
